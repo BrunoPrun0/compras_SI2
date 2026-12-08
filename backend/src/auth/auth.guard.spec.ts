@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import type { Entorno } from '../common/config';
 import { ErrorDominio } from '../common/errores';
-import { AuthGuard, ROLES_MODO_DEV } from './auth.guard';
+import { AuthGuard, ROLES_MODO_DEV, rolesModoDev } from './auth.guard';
 import { EmpleadosRepository } from './empleados.repository';
 import { CLAVE_PUBLICO, CLAVE_ROLES, Rol, UsuarioAutenticado } from './roles';
 
@@ -57,6 +57,13 @@ describe('AuthGuard (AUTH_MODE=dev)', () => {
     const { guard, ctx, req } = preparar({ header: '301', roles: ['SOLICITANTE'] });
     await expect(guard.canActivate(ctx)).resolves.toBe(true);
     expect(req.usuario).toEqual({ ...CARLOS, roles: ROLES_MODO_DEV });
+  });
+
+  it('los gestores y el ADMIN de prueba suman su rol a los del modo dev', () => {
+    expect(rolesModoDev(306)).toEqual(['SOLICITANTE', 'COMPRADOR', 'GESTOR_SC']);
+    expect(rolesModoDev(308)).toEqual(['SOLICITANTE', 'COMPRADOR', 'GESTOR_SC']);
+    expect(rolesModoDev(310)).toEqual(['SOLICITANTE', 'COMPRADOR', 'ADMIN']);
+    expect(rolesModoDev(301)).toEqual(ROLES_MODO_DEV);
   });
 
   it('sin header → NO_AUTENTICADO', async () => {

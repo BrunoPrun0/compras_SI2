@@ -2,13 +2,23 @@ import { User } from 'lucide-react';
 import { listarEmpleados } from '../api/compras';
 import { useSesion } from '../context/SesionContext';
 import { usePeticion } from '../hooks/usePeticion';
+import type { Rol } from '../types/api';
+
+const ETIQUETA_ROL: Record<Rol, string> = {
+  SOLICITANTE: 'SOLICITANTE',
+  COMPRADOR: 'COMPRADOR',
+  GESTOR_SC: 'GESTOR',
+  INVENTARIO: 'INVENTARIO',
+  ADMIN: 'ADMIN',
+};
 
 /**
- * Sprint 2 (sin login): elige con qué empleado de RRHH se opera.
- * El backend recibe su id en el header X-Empleado-Id y le asigna los roles SOLICITANTE + COMPRADOR.
+ * Sin login (AUTH_MODE=dev): elige con qué empleado de RRHH se opera. El backend recibe su id en
+ * el header X-Empleado-Id y le asigna los roles (todos SOLICITANTE + COMPRADOR; algunos además
+ * GESTOR_SC o ADMIN). Los roles que se muestran vienen de GET /auth/me.
  */
 export function SelectorEmpleado() {
-  const { empleado, seleccionar } = useSesion();
+  const { empleado, roles, seleccionar } = useSesion();
   const { datos: empleados, error } = usePeticion(() => listarEmpleados(), []);
 
   return (
@@ -37,7 +47,9 @@ export function SelectorEmpleado() {
           </option>
         ))}
       </select>
-      <span className="user-role-tag">SOLICITANTE · COMPRADOR</span>
+      {roles.length > 0 && (
+        <span className="user-role-tag">{roles.map((r) => ETIQUETA_ROL[r]).join(' · ')}</span>
+      )}
     </label>
   );
 }

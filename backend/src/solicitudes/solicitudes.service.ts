@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource, EntityManager } from 'typeorm';
+import type { QueryDeepPartialEntity } from 'typeorm/query-builder/QueryPartialEntity';
 import { EmpleadosRepository } from '../auth/empleados.repository';
 import { puedeVerTodo, UsuarioAutenticado } from '../auth/roles';
 import { ProductoDto } from '../catalogo/producto.dto';
@@ -12,15 +13,25 @@ import { validarTransicion } from '../common/maquina-estados';
 import { Paginado, saltar } from '../common/paginacion.dto';
 import { HistorialService } from '../historial/historial.service';
 import { ProductosInventarioService } from '../integracion/inventario/productos-inventario.service';
+import { sqlLineaEnOcActiva } from '../ordenes/oc.sql';
 import { OrdenDetalle } from '../ordenes/orden.entity';
 import { AccionSc, MAQUINA_SC } from './sc.maquina';
-import { LineaEntrada, mensajeEnvio, revisarEnvio, validarLineasUnicas } from './sc.reglas';
+import {
+  LineaEntrada,
+  mensajeEnvio,
+  revisarEnvio,
+  validarLineasUnicas,
+  validarMotivoRechazo,
+} from './sc.reglas';
 import {
   ActualizarSolicitudDto,
   CrearSolicitudDto,
   DuplicadoScDto,
   EnviarSolicitudDto,
+  LineaDisponibleDto,
+  LineasDisponiblesQuery,
   ListarSolicitudesQuery,
+  RechazarSolicitudDto,
   SolicitudDetalleDto,
   SolicitudResumenDto,
 } from './solicitud.dto';
@@ -107,10 +118,7 @@ export class SolicitudesService {
       .innerJoinAndSelect('d.solicitud', 'sc')
       .where('d.id_producto IN (:...ids)', { ids: [...new Set(idsProducto)] })
       .andWhere(
-        `(sc.estado = 'PENDIENTE' OR (sc.estado = 'APROBADA' AND NOT EXISTS (
-            SELECT 1 FROM compras.compras_detalle od
-            JOIN compras.compras_oc o ON o.id_oc = od.id_oc
-            WHERE od.id_sc_detalle = d.id_sc_detalle AND o.estado <> 'CANCELADA')))`,
+        `(sc.estado = 'PENDIENTE' OR (sc.estado = 'APROBADA' AND NOT ${sqlLineaEnOcActiva('d')}))`,
       );
     if (excluirSc !== undefined) qb.andWhere('sc.id_solicitud <> :excluirSc', { excluirSc });
     const lineas = await qb.orderBy('sc.id_solicitud').addOrderBy('d.id_sc_detalle').getMany();
@@ -125,6 +133,38 @@ export class SolicitudesService {
       estado: l.solicitud.estado,
       producto: productos.get(l.idProducto) ?? productoDesconocido(l.idProducto),
       cantidad: l.cantidad,
+    }));
+  }
+
+  /**
+   * Líneas de SC APROBADA que no están en una OC activa: lo que el comprador puede poner en una OC.
+   * Con `idOc`, las líneas de esa OC también cuentan como disponibles (para editar su borrador
+   * conociendo la cantidad solicitada de cada línea propia). Sin tope: cada línea sale de la lista
+   * apenas entra en una OC, así que el volumen se mantiene acotado.
+   */
+  async lineasDisponibles(q: LineasDisponiblesQuery): Promise<LineaDisponibleDto[]> {
+    const qb = this.ds
+      .getRepository(SolicitudDetalle)
+      .createQueryBuilder('d')
+      .innerJoinAndSelect('d.solicitud', 'sc')
+      .where("sc.estado = 'APROBADA'")
+      .andWhere(`NOT ${sqlLineaEnOcActiva('d', q.idOc !== undefined ? 'idOc' : undefined)}`, {
+        idOc: q.idOc,
+      });
+    if (q.idProducto !== undefined)
+      qb.andWhere('d.id_producto = :idProducto', { idProducto: q.idProducto });
+    const lineas = await qb.orderBy('sc.id_solicitud').addOrderBy('d.id_sc_detalle').getMany();
+
+    const [productos, empleados] = await Promise.all([
+      this.productos.porIds(lineas.map((l) => l.idProducto)),
+      this.empleados.porIds(lineas.map((l) => l.solicitud.idEmpleado)),
+    ]);
+    return lineas.map((l) => ({
+      idScDetalle: l.idScDetalle,
+      folioSc: l.solicitud.folio ?? '',
+      solicitante: empleados.get(l.solicitud.idEmpleado)!,
+      producto: productos.get(l.idProducto) ?? productoDesconocido(l.idProducto),
+      cantidadSolicitada: l.cantidad,
     }));
   }
 
@@ -223,6 +263,43 @@ export class SolicitudesService {
     return this.detalle(id, usuario);
   }
 
+  /** PENDIENTE → APROBADA (V5, V6). Guarda quién y cuándo la resolvió. */
+  async aprobar(id: number, usuario: UsuarioAutenticado): Promise<SolicitudDetalleDto> {
+    await this.ds.transaction(async (m) => {
+      const sc = await this.bloquear(m, id);
+      const regla = this.validar(sc, 'aprobar', usuario);
+      await this.cambiarEstado(m, sc, regla.hacia, usuario, {
+        extra: { idGestor: usuario.idEmpleado, fechaResolucion: () => 'now()' },
+      });
+    });
+    return this.detalle(id, usuario);
+  }
+
+  /**
+   * PENDIENTE → RECHAZADA (V4, V5, V6). El motivo queda en la SC y también como comentario
+   * del historial, para que la línea de tiempo muestre por qué se rechazó.
+   */
+  async rechazar(
+    id: number,
+    dto: RechazarSolicitudDto,
+    usuario: UsuarioAutenticado,
+  ): Promise<SolicitudDetalleDto> {
+    await this.ds.transaction(async (m) => {
+      const sc = await this.bloquear(m, id);
+      const regla = this.validar(sc, 'rechazar', usuario);
+      const motivo = validarMotivoRechazo(dto.motivo);
+      await this.cambiarEstado(m, sc, regla.hacia, usuario, {
+        comentario: motivo,
+        extra: {
+          idGestor: usuario.idEmpleado,
+          fechaResolucion: () => 'now()',
+          motivoRechazo: motivo,
+        },
+      });
+    });
+    return this.detalle(id, usuario);
+  }
+
   // ---------- Internos ----------
 
   /** SELECT ... FOR UPDATE de la cabecera: serializa las transiciones sobre la misma SC. */
@@ -245,14 +322,15 @@ export class SolicitudesService {
     });
   }
 
+  /** Cambia el estado (y los campos `extra`, en el mismo UPDATE) y escribe el historial. */
   private async cambiarEstado(
     m: EntityManager,
     sc: Solicitud,
     nuevo: Solicitud['estado'],
     usuario: UsuarioAutenticado,
-    comentario?: string,
+    { comentario, extra }: { comentario?: string; extra?: QueryDeepPartialEntity<Solicitud> } = {},
   ): Promise<void> {
-    await m.update(Solicitud, { idSolicitud: sc.idSolicitud }, { estado: nuevo });
+    await m.update(Solicitud, { idSolicitud: sc.idSolicitud }, { ...extra, estado: nuevo });
     await this.historial.registrar(m, {
       tipo: 'SC',
       idDocumento: sc.idSolicitud,

@@ -1,14 +1,18 @@
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { fijarEmpleadoActual } from '../api/cliente';
-import type { EmpleadoRef } from '../types/api';
+import { obtenerUsuarioActual } from '../api/compras';
+import type { EmpleadoRef, Rol } from '../types/api';
 
-// Sprint 2: no hay login. El usuario actual se elige en un selector de empleados (RRHH)
-// y se recuerda en el navegador. Sprint 3 reemplaza esto por el login con JWT.
+// Sin login (AUTH_MODE=dev): el usuario actual se elige en un selector de empleados (RRHH)
+// y se recuerda en el navegador. Sus roles los decide el backend (GET /auth/me).
 
 const CLAVE = 'compras.empleadoActual';
 
 interface Sesion {
   empleado: EmpleadoRef | null;
+  /** Roles del empleado según el backend (vacío mientras cargan o sin usuario). */
+  roles: Rol[];
+  tieneRol: (...roles: Rol[]) => boolean;
   seleccionar: (empleado: EmpleadoRef | null) => void;
 }
 
@@ -30,6 +34,20 @@ export function SesionProvider({ children }: { children: ReactNode }) {
     fijarEmpleadoActual(guardado?.idEmpleado ?? null);
     return guardado;
   });
+  const [roles, setRoles] = useState<Rol[]>([]);
+
+  useEffect(() => {
+    let vigente = true;
+    setRoles([]);
+    if (empleado) {
+      obtenerUsuarioActual()
+        .then((u) => vigente && setRoles(u.roles))
+        .catch(() => vigente && setRoles([]));
+    }
+    return () => {
+      vigente = false;
+    };
+  }, [empleado]);
 
   const seleccionar = useCallback((nuevo: EmpleadoRef | null) => {
     fijarEmpleadoActual(nuevo?.idEmpleado ?? null);
@@ -42,8 +60,15 @@ export function SesionProvider({ children }: { children: ReactNode }) {
     setEmpleado(nuevo);
   }, []);
 
+  const tieneRol = useCallback(
+    (...buscados: Rol[]) => buscados.some((r) => roles.includes(r)),
+    [roles],
+  );
+
   return (
-    <SesionContext.Provider value={{ empleado, seleccionar }}>{children}</SesionContext.Provider>
+    <SesionContext.Provider value={{ empleado, roles, tieneRol, seleccionar }}>
+      {children}
+    </SesionContext.Provider>
   );
 }
 

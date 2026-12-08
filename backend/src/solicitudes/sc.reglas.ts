@@ -73,3 +73,19 @@ export function mensajeEnvio(p: ProblemasEnvio): string {
   if (p.productosInexistentes.length) partes.push('hay productos que no existen en el catálogo');
   return `La solicitud no se puede enviar: ${partes.join(', ')}`;
 }
+
+/** Largo mínimo del motivo de rechazo (V4). */
+export const MIN_MOTIVO_RECHAZO = 10;
+
+/** V4: el rechazo exige un motivo de al menos 10 caracteres (sin contar espacios de los bordes). */
+export function validarMotivoRechazo(motivo: string | null | undefined): string {
+  const texto = motivo?.trim() ?? '';
+  if (texto.length < MIN_MOTIVO_RECHAZO) {
+    throw new ErrorDominio(
+      'SC_MOTIVO_RECHAZO_REQUERIDO',
+      `Indica el motivo del rechazo (al menos ${MIN_MOTIVO_RECHAZO} caracteres)`,
+      { minimo: MIN_MOTIVO_RECHAZO, largo: texto.length },
+    );
+  }
+  return texto;
+}

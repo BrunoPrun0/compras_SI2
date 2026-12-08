@@ -16,6 +16,10 @@ export interface ReglaTransicion<E extends string> {
   rolesExentosDueno?: readonly Rol[];
   /** Código si falla la condición de dueño (por defecto SIN_PERMISO). */
   codigoDueno?: CodigoError;
+  /** Nombre de la acción en los mensajes al usuario (por defecto, la clave de la acción). */
+  etiqueta?: string;
+  /** Código si el estado actual no está en `desde` (por defecto TRANSICION_INVALIDA; V10 usa OC_INMUTABLE). */
+  codigoEstado?: CodigoError;
 }
 
 export type Maquina<A extends string, E extends string> = Record<A, ReglaTransicion<E>>;
@@ -28,7 +32,7 @@ export interface ContextoTransicion<E extends string> {
 
 /**
  * Valida rol, condición de dueño y estado de origen. Lanza ErrorDominio
- * (SIN_PERMISO / código de dueño / TRANSICION_INVALIDA) o devuelve la regla aplicada.
+ * (SIN_PERMISO / código de dueño / código de estado) o devuelve la regla aplicada.
  */
 export function validarTransicion<A extends string, E extends string>(
   maquina: Maquina<A, E>,
@@ -36,10 +40,11 @@ export function validarTransicion<A extends string, E extends string>(
   ctx: ContextoTransicion<E>,
 ): ReglaTransicion<E> {
   const regla = maquina[accion];
+  const nombre = regla.etiqueta ?? accion;
   const { usuario } = ctx;
 
   if (!regla.roles.some((r) => usuario.roles.includes(r))) {
-    throw new ErrorDominio('SIN_PERMISO', `Tu rol no permite la acción "${accion}"`);
+    throw new ErrorDominio('SIN_PERMISO', `Tu rol no permite la acción "${nombre}"`);
   }
 
   const exento = (regla.rolesExentosDueno ?? []).some((r) => usuario.roles.includes(r));
@@ -59,8 +64,8 @@ export function validarTransicion<A extends string, E extends string>(
 
   if (!regla.desde.includes(ctx.estadoActual)) {
     throw new ErrorDominio(
-      'TRANSICION_INVALIDA',
-      `No se puede "${accion}" un documento en estado ${ctx.estadoActual}`,
+      regla.codigoEstado ?? 'TRANSICION_INVALIDA',
+      `No se puede "${nombre}" un documento en estado ${ctx.estadoActual}`,
       { accion, estadoActual: ctx.estadoActual, estadosPermitidos: regla.desde },
     );
   }

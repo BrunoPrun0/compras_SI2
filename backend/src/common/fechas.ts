@@ -29,6 +29,17 @@ export function aFechaHora(fecha: Date | null | undefined): string | null {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}${offset}`;
 }
 
+/** Fecha calendario "AAAA-MM-DD" en la zona del sistema (por defecto, hoy en Chile). */
+export function fechaLocal(fecha: Date = new Date()): string {
+  return aFechaHora(fecha).slice(0, 10);
+}
+
+/** true si "AAAA-MM-DD" es una fecha que existe en el calendario (descarta 2026-02-31). */
+export function esFechaReal(texto: string): boolean {
+  const d = new Date(`${texto}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === texto;
+}
+
 /** Año calendario de la fecha en la zona del sistema. */
 export function anioLocal(fecha: Date): number {
   return Number(aFechaHora(fecha).slice(0, 4));

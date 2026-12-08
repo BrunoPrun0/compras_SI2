@@ -1,6 +1,6 @@
 // Funciones de órdenes de compra (contrato en docs/decisiones.md §5).
-// Mientras el backend no tenga los endpoints /ordenes, la pantalla usa datos de ejemplo
-// (ordenes.mock.ts) con la misma forma. Con VITE_ORDENES_MOCK=false se usa la API real.
+// Por defecto usa la API real. Con VITE_ORDENES_MOCK=true usa datos de ejemplo en memoria
+// (ordenes.mock.ts) con la misma forma, para trabajar la pantalla sin backend.
 import type {
   EstadoOc,
   LineaDisponible,
@@ -29,7 +29,9 @@ const real = {
 
   obtenerOrden: (id: number) => pedir<OrdenDetalle>(`/ordenes/${id}`),
 
-  listarLineasDisponibles: () => pedir<LineaDisponible[]>('/solicitudes/lineas-disponibles'),
+  /** Con `idOc` (OC en edición) también vienen sus propias líneas, con la cantidad solicitada. */
+  listarLineasDisponibles: (idOc?: number) =>
+    pedir<LineaDisponible[]>('/solicitudes/lineas-disponibles', { query: { idOc } }),
 
   crearOrden: (datos: OrdenEntrada) =>
     pedir<OrdenDetalle>('/ordenes', { metodo: 'POST', cuerpo: datos }),
@@ -51,7 +53,7 @@ const real = {
 };
 
 /** true mientras la pantalla muestra datos de ejemplo en vez de la API. */
-export const ordenesSimuladas = import.meta.env.VITE_ORDENES_MOCK !== 'false';
+export const ordenesSimuladas = import.meta.env.VITE_ORDENES_MOCK === 'true';
 
 const fuente: typeof real = ordenesSimuladas ? mock : real;
 

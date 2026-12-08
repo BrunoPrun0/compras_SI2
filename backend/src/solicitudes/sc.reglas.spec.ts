@@ -1,5 +1,10 @@
 import { ErrorDominio } from '../common/errores';
-import { productosRepetidos, revisarEnvio, validarLineasUnicas } from './sc.reglas';
+import {
+  productosRepetidos,
+  revisarEnvio,
+  validarLineasUnicas,
+  validarMotivoRechazo,
+} from './sc.reglas';
 
 const catalogo = new Map([
   [1, { activo: true }],
@@ -55,5 +60,21 @@ describe('líneas únicas por producto', () => {
       ]),
     ).toThrow(ErrorDominio);
     expect(() => validarLineasUnicas([{ idProducto: 2, cantidad: 1 }])).not.toThrow();
+  });
+});
+
+describe('V4: rechazo con motivo', () => {
+  it.each([undefined, null, '', '   ', 'corto', '  123456789  '])(
+    'motivo %p → SC_MOTIVO_RECHAZO_REQUERIDO',
+    (motivo) => {
+      expect(() => validarMotivoRechazo(motivo)).toThrow(
+        expect.objectContaining({ codigo: 'SC_MOTIVO_RECHAZO_REQUERIDO' }) as ErrorDominio,
+      );
+    },
+  );
+
+  it('10 caracteres o más → devuelve el motivo recortado', () => {
+    expect(validarMotivoRechazo('  1234567890  ')).toBe('1234567890');
+    expect(validarMotivoRechazo('Sin presupuesto este mes')).toBe('Sin presupuesto este mes');
   });
 });

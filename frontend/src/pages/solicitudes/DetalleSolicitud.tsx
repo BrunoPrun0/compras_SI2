@@ -1,7 +1,13 @@
-import { Pencil, Send, XCircle } from 'lucide-react';
+import { CheckCircle2, Pencil, Send, ThumbsDown, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { aErrorApi } from '../../api/cliente';
-import { anularSolicitud, enviarSolicitud, obtenerSolicitud } from '../../api/compras';
+import {
+  anularSolicitud,
+  aprobarSolicitud,
+  enviarSolicitud,
+  obtenerSolicitud,
+  rechazarSolicitud,
+} from '../../api/compras';
 import { Alerta, AlertaError, EstadoBadge, Modal } from '../../components/ui';
 import { useSesion } from '../../context/SesionContext';
 import { usePeticion } from '../../hooks/usePeticion';
@@ -13,12 +19,15 @@ interface Props {
   idSolicitud: number;
   onCerrar: () => void;
   onEditar: (sc: SolicitudDetalle) => void;
-  /** Se llama tras enviar o anular, para refrescar el listado. */
+  /** Se llama tras enviar, anular, aprobar o rechazar, para refrescar el listado. */
   onCambio: () => void;
 }
 
+/** V4: largo mínimo del motivo de rechazo (el backend lo vuelve a validar). */
+const MIN_MOTIVO_RECHAZO = 10;
+
 export function DetalleSolicitud({ idSolicitud, onCerrar, onEditar, onCambio }: Props) {
-  const { empleado } = useSesion();
+  const { empleado, tieneRol } = useSesion();
   const { datos: cargada, error: errorCarga } = usePeticion(
     () => obtenerSolicitud(idSolicitud),
     [idSolicitud],
@@ -31,11 +40,17 @@ export function DetalleSolicitud({ idSolicitud, onCerrar, onEditar, onCambio }: 
   const [exito, setExito] = useState<string | null>(null);
   const [duplicados, setDuplicados] = useState<DuplicadoSc[] | null>(null);
   const [confirmarAnular, setConfirmarAnular] = useState(false);
+  const [rechazando, setRechazando] = useState(false);
+  const [motivoRechazo, setMotivoRechazo] = useState('');
   const [ocupado, setOcupado] = useState(false);
 
   const esDueno = sc?.solicitante.idEmpleado === empleado?.idEmpleado;
   const puedeEditar = esDueno && sc?.estado === 'BORRADOR';
   const puedeAnular = esDueno && (sc?.estado === 'BORRADOR' || sc?.estado === 'PENDIENTE');
+  // V5: el gestor nunca resuelve una SC propia (el backend lo vuelve a validar)
+  const esGestor = tieneRol('GESTOR_SC');
+  const puedeResolver = esGestor && !esDueno && sc?.estado === 'PENDIENTE';
+  const resolverPropia = esGestor && esDueno && sc?.estado === 'PENDIENTE';
 
   const ejecutar = async (accion: () => Promise<SolicitudDetalle>, textoExito: string) => {
     setError(null);
@@ -45,6 +60,8 @@ export function DetalleSolicitud({ idSolicitud, onCerrar, onEditar, onCambio }: 
       setActualizada(await accion());
       setDuplicados(null);
       setConfirmarAnular(false);
+      setRechazando(false);
+      setMotivoRechazo('');
       setExito(textoExito);
       onCambio();
     } catch (e) {
@@ -60,6 +77,57 @@ export function DetalleSolicitud({ idSolicitud, onCerrar, onEditar, onCambio }: 
     sc &&
     ejecutar(() => enviarSolicitud(sc.idSolicitud, confirmar), 'Solicitud enviada a aprobación.');
   const anular = () => sc && ejecutar(() => anularSolicitud(sc.idSolicitud), 'Solicitud anulada.');
+  const aprobar = () =>
+    sc &&
+    ejecutar(
+      () => aprobarSolicitud(sc.idSolicitud),
+      'Solicitud aprobada. Sus líneas ya están disponibles para armar órdenes de compra.',
+    );
+  const rechazar = () => {
+    if (!sc) return;
+    if (motivoRechazo.trim().length < MIN_MOTIVO_RECHAZO) {
+      setError(`Indica el motivo del rechazo (al menos ${MIN_MOTIVO_RECHAZO} caracteres).`);
+      return;
+    }
+    ejecutar(() => rechazarSolicitud(sc.idSolicitud, motivoRechazo.trim()), 'Solicitud rechazada.');
+  };
+
+  const pieResolver =
+    sc &&
+    puedeResolver &&
+    (rechazando ? (
+      <>
+        <button
+          type="button"
+          className="btn btn-secundario pie-izquierda"
+          onClick={() => {
+            setRechazando(false);
+            setError(null);
+          }}
+        >
+          Volver
+        </button>
+        <button type="button" className="btn btn-peligro" disabled={ocupado} onClick={rechazar}>
+          Sí, rechazar
+        </button>
+      </>
+    ) : (
+      <>
+        <button
+          type="button"
+          className="btn btn-fantasma pie-izquierda"
+          onClick={() => {
+            setRechazando(true);
+            setError(null);
+          }}
+        >
+          <ThumbsDown size={16} /> Rechazar
+        </button>
+        <button type="button" className="btn btn-primario" disabled={ocupado} onClick={aprobar}>
+          <CheckCircle2 size={16} /> Aprobar
+        </button>
+      </>
+    ));
 
   const pie = sc && (puedeEditar || puedeAnular) && (
     <>
@@ -129,7 +197,7 @@ export function DetalleSolicitud({ idSolicitud, onCerrar, onEditar, onCambio }: 
       }
       ancho="amplio"
       onCerrar={onCerrar}
-      pie={pie || undefined}
+      pie={pieResolver || pie || undefined}
     >
       <AlertaError error={errorCarga} />
       {!sc && !errorCarga && <p className="texto-secundario">Cargando…</p>}
@@ -138,6 +206,33 @@ export function DetalleSolicitud({ idSolicitud, onCerrar, onEditar, onCambio }: 
           {exito && <Alerta tipo="exito">{exito}</Alerta>}
           {error && <Alerta>{error}</Alerta>}
           {duplicados && <AvisoDuplicados duplicados={duplicados} />}
+          {resolverPropia && (
+            <Alerta tipo="aviso">
+              Esta solicitud es tuya: debe aprobarla o rechazarla otro gestor.
+            </Alerta>
+          )}
+
+          {rechazando && (
+            <label className="campo">
+              <span className="campo-etiqueta">
+                Motivo del rechazo <span className="obligatorio">*</span>
+              </span>
+              <textarea
+                className="input textarea"
+                rows={2}
+                maxLength={300}
+                value={motivoRechazo}
+                placeholder="Ej.: Presupuesto del trimestre agotado; reenviar en enero"
+                onChange={(e) => setMotivoRechazo(e.target.value)}
+                autoFocus
+              />
+              <span className="texto-secundario">
+                {motivoRechazo.trim().length < MIN_MOTIVO_RECHAZO
+                  ? `Mínimo ${MIN_MOTIVO_RECHAZO} caracteres (${motivoRechazo.trim().length}/${MIN_MOTIVO_RECHAZO}).`
+                  : `${motivoRechazo.trim().length}/300`}
+              </span>
+            </label>
+          )}
 
           <dl className="datos-grid">
             <div>
