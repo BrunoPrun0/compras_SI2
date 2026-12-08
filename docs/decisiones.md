@@ -11,7 +11,7 @@ Compras es dueño de: **proveedores, solicitudes de compra (SC) y órdenes de co
 |---|---|---|
 | `compras_proveedor` | Compras | CRUD + activar/desactivar |
 | `inv_producto` + `inv_temas` (catálogo) | Inventario | **Solo lectura**. Todos los productos son sets inventariables |
-| `rrhh_empleado`, `rrhh_usuario`, `rrhh_rol` | RRHH | **Solo lectura** (login y roles) |
+| `rrhh.empleado`, `rrhh.empleado_rol`, `rrhh.rol`, `rrhh.usuario` | RRHH | **Solo lectura** (empleados, roles y, más adelante, login) |
 | `log_recepcion` + `log_recepcion_detalle` | Logística | **Solo lectura**: de ahí sale la recepción de cada OC (verificación contra guía y OC) |
 | `inv_stock_bodega` | Inventario | **Solo lectura**: stock físico para mostrar junto al tránsito. Compras no toca stock |
 
@@ -24,9 +24,13 @@ Estructura verificada en la BD compartida el 27/10/2026. Cada módulo tiene su p
 | Compras (nuestras tablas `compras_*`) | `compras` |
 | Inventario (`inv_*`) | `inventario` |
 | Logística (`log_*`) | `logistica` |
-| RRHH (`rrhh_*`) | `rrhh` (vacío al 27/10/2026, ver abajo) |
+| RRHH | `rrhh` (publicado; 23 empleados al 08/12/2026, ver abajo) |
 
-**Empleados mientras RRHH no publique sus tablas:** el schema `rrhh` existe pero no tiene tablas. Mientras tanto el backend lee `logistica.test_log_rrhh_empleado` (ids 301–310, columnas `id_empleado`, `nombre`), configurable con `RRHH_EMPLEADO_TABLE` en `backend/.env`. Cuando RRHH publique `rrhh_empleado` se cambia esa variable (y, si cambian las columnas, solo `backend/src/auth/empleados.repository.ts`). Si RRHH usa otros ids, las SC/OC del seed quedarán apuntando a empleados inexistentes y habrá que conversarlo antes del script de FK del Sprint 3.
+**Empleados (fuente intercambiable, `FUENTE_EMPLEADOS` en `backend/.env`):**
+- `prueba` (actual): `logistica.test_log_rrhh_empleado` (ids 301–310). Esos ids **no existen** en `rrhh.empleado`, y todas nuestras SC, OC e historial apuntan a ellos.
+- `rrhh` (final): `rrhh.empleado` (nombre + apellido; activo = `estado = 'activo'`, RRHH no borra empleados) y sus roles en `rrhh.empleado_rol` → `rrhh.rol`.
+- Solo `backend/src/auth/empleados.repository.ts` sabe de dónde vienen los empleados.
+- Para pasar a `rrhh`: (1) RRHH incorpora al equipo de Compras y le asigna sus roles; (2) se remapean los ids 301–310 de nuestras tablas (junto con la limpieza y el seed de la demo); (3) `FUENTE_EMPLEADOS=rrhh` y se vacía `RRHH_ROLES_PRUEBA`.
 
 Toda referencia a tablas de otro módulo, en SQL y en las entidades de TypeORM (`@Entity({ schema: ... })`), va calificada con su schema (`inventario.inv_producto`, `logistica.log_recepcion`). Los scripts de `database/` empiezan con `SET LOCAL search_path TO compras;` dentro de la transacción.
 
@@ -40,20 +44,26 @@ Toda referencia a tablas de otro módulo, en SQL y en las entidades de TypeORM (
 | `activo` | `inv_producto.activo` |
 | `precioReferencia` | Último `precio_unitario` pagado en una OC EMITIDA/COMPLETADA (Inventario no guarda precio); `null` si nunca se ha comprado |
 
-**Recepción de una OC** (Logística la registra, según el curso y nuestro BPMN; Compras solo la lee):
-- Una OC puede tener **varias recepciones** (`log_recepcion.id_oc` no es único: entregas parciales). Se evalúa siempre el **acumulado** de todas sus recepciones.
-- Cantidades por producto: `SUM(cantidad_recibida)` y `SUM(cantidad_danada)` de `log_recepcion_detalle` (`recepcion_id → log_recepcion.id`) sobre todas las recepciones de la OC.
-- **Conforme** si, en el acumulado, cada producto de la OC tiene recibida = pedida, dañada = 0 y no llegó nada que no se pidió → COMPLETADA. En cualquier otro caso → CON_PROBLEMAS, con el detalle de diferencias (faltantes, dañados con `motivo_dano`, `observacion`) en el comentario del historial.
-- Se reevalúan las OC en EMITIDA **y en CON_PROBLEMAS**: si una entrega posterior completa lo faltante, la OC pasa sola de CON_PROBLEMAS a COMPLETADA. Solo se escribe historial cuando el estado cambia.
-- `fecha_recepcion_real` = `MAX(log_recepcion.fecha_recepcion)` de sus recepciones al quedar COMPLETADA (sin zona; se interpreta en `America/Santiago`).
-- `log_recepcion.estado`: valores aún desconocidos (tabla vacía al 27/10/2026). Mientras tanto se procesan todas las recepciones, excepto las que tengan un estado listado en `RECEPCION_ESTADOS_IGNORADOS` (env, p. ej. `ANULADA`). Confirmar con Logística.
-- Después, Logística confirma el ingreso a Inventario (`inv_recepciones_compra` / `inv_movimiento`); Compras no participa en ese paso.
+**Recepción de una OC** (Logística la registra; Compras solo la lee). Detalle y motivos en `docs/auditoria-logistica.md`.
+- **Contrato con Logística: vistas de solo lectura** (`database/schema/04_vistas_logistica.sql`). Logística lee `compras.v_oc_recepcion` (cabecera) y `compras.v_oc_recepcion_detalle` (saldo por producto), nunca las tablas `compras_*`. Solo aparecen OC `EMITIDA` o `CON_PROBLEMAS`.
+- Una OC puede tener **varias recepciones** (entregas parciales). Siempre se evalúa el **acumulado** de todas.
+- **Saldo por producto** (una sola fórmula, en la vista, para los dos módulos):
+  - `apta = Σ cantidad_recibida − Σ cantidad_danada` (lo que entra a Inventario);
+  - `pendiente = max(pedida − apta, 0)`. Logística acepta como máximo lo pendiente en cada entrega.
+- **COMPLETADA** si todo lo pendiente es 0, ninguna apta supera lo pedido y no llegó nada que no se pidió. En otro caso → **CON_PROBLEMAS**. Una unidad dañada que el proveedor repone no impide completar la OC.
+- El sincronizador reevalúa las OC `EMITIDA` y `CON_PROBLEMAS` con al menos una recepción, cada `RECEPCIONES_SYNC_MINUTOS` (5) y a pedido de un ADMIN. Solo escribe historial cuando el estado cambia. El comentario lista faltantes, excesos, no pedidos y dañadas. El autor es el receptor de la última entrega (`id_empleado_receptor`).
+- `fecha_recepcion_real` = día **en hora de Chile** de la última recepción. `log_recepcion.fecha_recepcion` es `timestamp` sin zona escrito **en UTC** (la BD está en GMT): se convierte antes de tomar el día. También aplica a `resolver` → COMPLETADA.
+- `log_recepcion.estado` (`CONFORME`, `CON_OBSERVACIONES`, `PARCIAL`) describe **una entrega**, no la OC. Compras no lo usa. Las actas **no se anulan**.
+- `observacion` está en la cabecera (`log_recepcion`), no en el detalle.
+- Orden real en Logística: primero Inventario registra el ingreso de las aptas (`inv_recepciones_compra` / `inv_movimiento`) y después se guarda el acta. Compras no participa en ese paso.
+- Una OC `EMITIDA` con recepciones no se puede cancelar (Inventario ya ingresó ese stock). Se espera a que pase a `CON_PROBLEMAS` y se usa `resolver`.
 
 **Stock físico** de un producto = `SUM(inv_stock_bodega.cantidad_disponible)` de todas las bodegas.
 
 **Pedidos pendientes a otros grupos:**
-- Logística: FK `log_recepcion.id_oc → compras_oc(id_oc)` (hoy no existe) y FK `log_recepcion_detalle.id_producto → inv_producto(id_producto)`; confirmar los valores de `log_recepcion.estado` (cuáles significan verificación terminada y cuáles anulada).
-- Inventario: FK `inv_recepciones_compra.id_oc → compras_oc(id_oc)` e `id_proveedor → compras_proveedor(id_proveedor)`.
+- Logística: ver la lista de cambios en `docs/auditoria-logistica.md` §6.4. Sus FK `log_recepcion.id_oc → compras_oc` e `id_proveedor → compras_proveedor` están en su `db/ddl/004`, que aún no se ejecuta en la BD compartida (08/12/2026).
+- Inventario: ✅ FK `inv_recepciones_compra.id_oc → compras_oc(id_oc)` e `id_proveedor → compras_proveedor(id_proveedor)` ya existen y están validadas (08/12/2026). Por eso no se puede borrar una OC o un proveedor con recepciones en Inventario.
+- RRHH: incorporar al equipo de Compras como empleados y asignarles `JEFE_COMPRAS`, `ANALISTA_COMPRAS` o `ASISTENTE_COMPRAS` (roles 23–25, hoy sin asignar).
 
 Compras **nunca** crea ni modifica tablas de otros módulos en la BD compartida.
 
@@ -84,7 +94,8 @@ BORRADOR ──emitir──▶ EMITIDA ──recepción conforme──▶ COMPLE
 - `EMITIDA` = en tránsito (cuenta para las unidades en tránsito, HU6.2).
 - OC emitida es **inmutable** (no se editan líneas ni cabecera).
 - `CANCELADA` reemplaza al "Rechazado" del BPMN.
-- Las transiciones EMITIDA → COMPLETADA / CON_PROBLEMAS las gatilla la recepción registrada por Logística en `log_recepcion` (regla de conformidad en §1.1).
+- Las transiciones EMITIDA → COMPLETADA / CON_PROBLEMAS (y CON_PROBLEMAS → COMPLETADA) las aplica el sincronizador según las recepciones de Logística (regla de conformidad en §1.1).
+- `cancelar` desde EMITIDA se rechaza (`TRANSICION_INVALIDA`) si la OC ya tiene recepciones en Logística.
 
 Toda transición de SC u OC escribe una fila en `compras_historial_estado` **en la misma transacción**.
 
@@ -121,7 +132,17 @@ Precisiones de implementación (Sprint 2):
 
 ## 4. Roles y permisos
 
-Los roles vienen de RRHH (`rrhh_rol`). El backend mapea los nombres de RRHH a estos roles internos por configuración.
+Los roles vienen de RRHH (`rrhh.rol`, asignados en `rrhh.empleado_rol`). El mapa rol de RRHH → rol interno es una **constante en el código** (`ROLES_DESDE_RRHH` en `backend/src/auth/roles.ts`), no configuración: es una regla de negocio, versionada y con tests. Todo empleado activo es además `SOLICITANTE`.
+
+| Rol de RRHH | Roles internos |
+|---|---|
+| `JEFE_COMPRAS` | `GESTOR_SC`, `COMPRADOR` |
+| `ANALISTA_COMPRAS` | `COMPRADOR` |
+| `ASISTENTE_COMPRAS` | (solo `SOLICITANTE`) |
+| `Administrador` | `ADMIN` |
+| `JEFE_BODEGA`, `OPERADOR_BODEGA` | `INVENTARIO` |
+
+**Solo para pruebas**, mientras RRHH no asigne los roles: `RRHH_ROLES_PRUEBA` en `backend/.env` suma roles de RRHH a empleados concretos (`306:JEFE_COMPRAS,310:Administrador+ANALISTA_COMPRAS`). Pasa por el mismo mapa. Al arrancar, el log avisa que está activo.
 
 | Rol interno | Puede |
 |---|---|
@@ -135,7 +156,7 @@ El analista de Power BI no usa la aplicación: se conecta a las vistas de solo l
 
 ## 5. Contrato de la API REST
 
-Base: `/api`. JSON. Autenticación con `Authorization: Bearer <jwt>` (Sprint 3). En Sprint 2 (`AUTH_MODE=dev`) el usuario actual va en el header `X-Empleado-Id: <idEmpleado>` y tiene los roles SOLICITANTE + COMPRADOR; sin header (o con un id inexistente) → 401 `NO_AUTENTICADO`.
+Base: `/api`. JSON. Autenticación con `Authorization: Bearer <jwt>` (Sprint 3). En `AUTH_MODE=dev` el usuario actual va en el header `X-Empleado-Id: <idEmpleado>` y sus roles salen de §4; sin header (o con un id inexistente o inactivo) → 401 `NO_AUTENTICADO`.
 Errores: `{ "statusCode": 400, "code": "SC_INCOMPLETA", "message": "texto para el usuario", "details": {...} }`.
 Listados paginados: `?page=1&pageSize=20` → `{ "items": [...], "total": 123, "page": 1, "pageSize": 20 }`.
 Fechas en ISO 8601. Montos como número (CLP, sin decimales en pantalla).
@@ -166,12 +187,12 @@ Fechas en ISO 8601. Montos como número (CLP, sin decimales en pantalla).
 | `POST /ordenes` | COMPRADOR | Crea BORRADOR: `{idProveedor, fechaEntregaEsperada, lineas: [{idScDetalle, cantidad, precioUnitario}]}` |
 | `PATCH /ordenes/:id` | COMPRADOR | Edita (solo BORRADOR) |
 | `POST /ordenes/:id/emitir` | COMPRADOR | → EMITIDA (V7–V9) |
-| `POST /ordenes/:id/cancelar` | COMPRADOR, ADMIN | `{motivo}` → CANCELADA |
+| `POST /ordenes/:id/cancelar` | COMPRADOR, ADMIN | `{motivo}` → CANCELADA (desde EMITIDA, solo si no tiene recepciones en Logística) |
 | `POST /ordenes/:id/resolver` | COMPRADOR | `{resultado: "COMPLETADA" \| "CANCELADA", comentario}` desde CON_PROBLEMAS |
 | `GET /ordenes/:id/documento` | COMPRADOR, ADMIN | Datos para el documento imprimible (HU4.2) |
 | `GET /integracion/transito?idProducto=` | INVENTARIO, COMPRADOR, ADMIN | Unidades en tránsito por producto (Σ cantidades en OC EMITIDA) |
 | `GET /integracion/oc-emitidas` | INVENTARIO, ADMIN | OC EMITIDA con líneas, cantidades y fecha comprometida (HU6.1) |
-| `POST /integracion/recepciones/sincronizar` | ADMIN (también corre periódicamente) | Lee `log_recepcion` y actualiza las OC EMITIDA (§1.1) |
+| `POST /integracion/recepciones/sincronizar` | ADMIN (también corre cada `RECEPCIONES_SYNC_MINUTOS`) | Reevalúa las OC EMITIDA / CON_PROBLEMAS con recepciones (§1.1) → `{revisadas, cambios: [{idOc, folio, estadoAnterior, estadoNuevo}], errores: [{idOc, mensaje}]}` |
 | `GET /historial/:tipo/:id` | ADMIN | `tipo` = `SC` \| `OC` (HU5.2) |
 | `GET /panel/resumen` | autenticado | Contadores: SC pendientes, OC emitidas, OC con problemas, gasto del mes |
 

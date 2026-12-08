@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import type { Entorno } from '../common/config';
 import { ErrorDominio } from '../common/errores';
-import { AuthGuard, ROLES_MODO_DEV, rolesModoDev } from './auth.guard';
+import { AuthGuard } from './auth.guard';
 import { EmpleadosRepository } from './empleados.repository';
 import { CLAVE_PUBLICO, CLAVE_ROLES, Rol, UsuarioAutenticado } from './roles';
 
@@ -14,15 +14,19 @@ interface Escenario {
   roles?: Rol[];
   publico?: boolean;
   modo?: 'dev' | 'jwt';
+  /** Roles de RRHH (reales + inyectados) que devuelve la fuente para CARLOS */
+  rolesRrhh?: string[];
 }
 
-function preparar({ header, roles, publico = false, modo = 'dev' }: Escenario) {
+function preparar({ header, roles, publico = false, modo = 'dev', rolesRrhh = [] }: Escenario) {
   const metadatos: Record<string, unknown> = { [CLAVE_PUBLICO]: publico, [CLAVE_ROLES]: roles };
   const reflector = {
     getAllAndOverride: (clave: string) => metadatos[clave],
   } as unknown as Reflector;
-  const porId = jest.fn((id: number) => Promise.resolve(id === CARLOS.idEmpleado ? CARLOS : null));
-  const empleados = { porId } as unknown as EmpleadosRepository;
+  const porId = jest.fn((id: number) =>
+    Promise.resolve(id === CARLOS.idEmpleado ? { ...CARLOS, rolesRrhh } : null),
+  );
+  const empleados = { paraSesion: porId } as unknown as EmpleadosRepository;
   const config = { get: () => modo } as unknown as ConfigService<Entorno, true>;
 
   const req: { header: (n: string) => string | undefined; usuario?: UsuarioAutenticado } = {
@@ -53,17 +57,20 @@ describe('AuthGuard (AUTH_MODE=dev)', () => {
     expect(porId).not.toHaveBeenCalled();
   });
 
-  it('autentica con el header y deja el usuario con los roles de modo dev en req.usuario', async () => {
+  it('autentica con el header; sin roles de RRHH queda solo SOLICITANTE', async () => {
     const { guard, ctx, req } = preparar({ header: '301', roles: ['SOLICITANTE'] });
     await expect(guard.canActivate(ctx)).resolves.toBe(true);
-    expect(req.usuario).toEqual({ ...CARLOS, roles: ROLES_MODO_DEV });
+    expect(req.usuario).toEqual({ ...CARLOS, roles: ['SOLICITANTE'] });
   });
 
-  it('los gestores y el ADMIN de prueba suman su rol a los del modo dev', () => {
-    expect(rolesModoDev(306)).toEqual(['SOLICITANTE', 'COMPRADOR', 'GESTOR_SC']);
-    expect(rolesModoDev(308)).toEqual(['SOLICITANTE', 'COMPRADOR', 'GESTOR_SC']);
-    expect(rolesModoDev(310)).toEqual(['SOLICITANTE', 'COMPRADOR', 'ADMIN']);
-    expect(rolesModoDev(301)).toEqual(ROLES_MODO_DEV);
+  it('traduce los roles de RRHH con ROLES_DESDE_RRHH', async () => {
+    const { guard, ctx, req } = preparar({
+      header: '301',
+      roles: ['SOLICITANTE'],
+      rolesRrhh: ['JEFE_COMPRAS', 'Vendedor'],
+    });
+    await guard.canActivate(ctx);
+    expect(req.usuario?.roles).toEqual(['SOLICITANTE', 'GESTOR_SC', 'COMPRADOR']);
   });
 
   it('sin header → NO_AUTENTICADO', async () => {
@@ -80,19 +87,27 @@ describe('AuthGuard (AUTH_MODE=dev)', () => {
     },
   );
 
-  it('empleado inexistente → NO_AUTENTICADO', async () => {
+  it('empleado inexistente o inactivo → NO_AUTENTICADO', async () => {
     const { guard, ctx, porId } = preparar({ header: '9999', roles: ['SOLICITANTE'] });
     expect(await codigoError(guard.canActivate(ctx))).toBe('NO_AUTENTICADO');
     expect(porId).toHaveBeenCalledWith(9999);
   });
 
   it('rol insuficiente → SIN_PERMISO', async () => {
-    const { guard, ctx } = preparar({ header: '301', roles: ['GESTOR_SC', 'ADMIN'] });
+    const { guard, ctx } = preparar({
+      header: '301',
+      roles: ['GESTOR_SC', 'ADMIN'],
+      rolesRrhh: ['ANALISTA_COMPRAS'],
+    });
     expect(await codigoError(guard.canActivate(ctx))).toBe('SIN_PERMISO');
   });
 
   it('basta con tener uno de los roles requeridos', async () => {
-    const { guard, ctx } = preparar({ header: '301', roles: ['ADMIN', 'COMPRADOR'] });
+    const { guard, ctx } = preparar({
+      header: '301',
+      roles: ['ADMIN', 'COMPRADOR'],
+      rolesRrhh: ['ANALISTA_COMPRAS'],
+    });
     await expect(guard.canActivate(ctx)).resolves.toBe(true);
   });
 

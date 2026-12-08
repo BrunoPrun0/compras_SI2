@@ -14,8 +14,8 @@ const ETIQUETA_ROL: Record<Rol, string> = {
 
 /**
  * Sin login (AUTH_MODE=dev): elige con qué empleado de RRHH se opera. El backend recibe su id en
- * el header X-Empleado-Id y le asigna los roles (todos SOLICITANTE + COMPRADOR; algunos además
- * GESTOR_SC o ADMIN). Los roles que se muestran vienen de GET /auth/me.
+ * el header X-Empleado-Id y calcula sus roles a partir de sus roles de RRHH (todos son
+ * SOLICITANTE). Los roles que se muestran vienen de GET /auth/me.
  */
 export function SelectorEmpleado() {
   const { empleado, roles, seleccionar } = useSesion();

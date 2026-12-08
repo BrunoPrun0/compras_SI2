@@ -3,9 +3,38 @@ import { createParamDecorator, ExecutionContext, SetMetadata } from '@nestjs/com
 export const ROLES = ['SOLICITANTE', 'GESTOR_SC', 'COMPRADOR', 'INVENTARIO', 'ADMIN'] as const;
 export type Rol = (typeof ROLES)[number];
 
+/**
+ * Rol de RRHH (`rrhh.rol.nombre`) → roles internos de Compras (docs/decisiones.md §4).
+ * Es una regla de negocio: vive en el código, no en el .env. Todo empleado activo es además
+ * SOLICITANTE. Un rol de RRHH que no está aquí no da permisos en Compras.
+ * Al arrancar se avisa en el log si algún nombre no existe en `rrhh.rol` (ver VerificacionEmpleados).
+ */
+export const ROLES_DESDE_RRHH: Readonly<Record<string, readonly Rol[]>> = {
+  JEFE_COMPRAS: ['GESTOR_SC', 'COMPRADOR'],
+  ANALISTA_COMPRAS: ['COMPRADOR'],
+  ASISTENTE_COMPRAS: [], // solo SOLICITANTE
+  Administrador: ['ADMIN'],
+  JEFE_BODEGA: ['INVENTARIO'],
+  OPERADOR_BODEGA: ['INVENTARIO'],
+};
+
+/** Roles internos de un empleado activo a partir de sus roles de RRHH (sin repetir, en el orden de ROLES). */
+export function rolesInternos(rolesRrhh: readonly string[]): Rol[] {
+  const roles = new Set<Rol>(['SOLICITANTE']);
+  for (const nombre of rolesRrhh) {
+    for (const rol of ROLES_DESDE_RRHH[nombre] ?? []) roles.add(rol);
+  }
+  return ROLES.filter((r) => roles.has(r));
+}
+
 export interface EmpleadoRef {
   idEmpleado: number;
   nombre: string;
+}
+
+/** Empleado activo que inicia sesión, con los nombres de sus roles en RRHH. */
+export interface EmpleadoSesion extends EmpleadoRef {
+  rolesRrhh: string[];
 }
 
 export interface UsuarioAutenticado extends EmpleadoRef {

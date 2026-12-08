@@ -24,7 +24,7 @@ HALF DONE -> HD
 1. **Precio unitario: `> 0` vs `>= 0`.** V8 exige `precio > 0` (`OC_PRECIO_INVALIDO`), pero la BD tiene `CHECK (precio_unitario >= 0)`. La BD acepta OC con líneas a precio 0.
 2. **ADMIN "puede todo" vs la máquina de estados.** `decisiones.md` §4 dice que ADMIN tiene "todo lo anterior", pero `MAQUINA_SC.aprobar/rechazar` solo admite `GESTOR_SC`, y el test `sc.maquina.spec.ts` ("sin GESTOR_SC no se aprueba (ni siendo COMPRADOR o ADMIN)") confirma que ADMIN **no** aprueba. Hay que decidir cuál de las dos manda y corregir la otra.
 3. **Semántica de `fecha_solicitud`.** Se fija al **crear el borrador** (`DEFAULT now()`), no al enviar. La API la expone como `fechaSolicitud`, y en el listado aparece con la fecha del borrador. El KPI de tiempo de ciclo usa el historial (→ PENDIENTE), así que el cálculo es correcto, pero la columna engaña. Conviene renombrarla a `fecha_creacion` (como en la OC) o agregar `fecha_envio`.
-4. **Variables de entorno sin leer.** `.env.example` define `JWT_SECRET`, `JWT_EXPIRES_IN`, `ROLES_MAP`, `RECEPCIONES_SYNC_MINUTOS`, pero `validarEntorno` (`common/config.ts`) no las lee ni las valida.
+4. **Variables de entorno sin leer.** `.env.example` define `JWT_SECRET`, `JWT_EXPIRES_IN`, `ROLES_MAP`, `RECEPCIONES_SYNC_MINUTOS`, pero `validarEntorno` (`common/config.ts`) no las lee ni las valida. *(08/12/2026: `ROLES_MAP` se eliminó (el mapa es una constante en `auth/roles.ts`) y `RECEPCIONES_SYNC_MINUTOS` ya se valida. `RECEPCION_ESTADOS_IGNORADOS` se quitó (las actas no se anulan). `JWT_*` quedan marcadas como "aún sin uso".)*
 5. **Montos que excluyen `CON_PROBLEMAS`.** `montoComprado` del proveedor, `precioReferencia` y el KPI de gasto solo cuentan OC `EMITIDA` / `COMPLETADA`. Una OC con problemas sigue siendo gasto comprometido y un precio pagado, así que su monto desaparece de los indicadores mientras no se resuelva.
 6. **Tránsito.** "Σ cantidades en OC EMITIDA" no descuenta recepciones parciales y no cuenta lo pendiente de las OC `CON_PROBLEMAS`. Esto sobrestima unas veces y subestima otras.
 
@@ -56,7 +56,7 @@ HALF DONE -> HD
 
 1. **SC `APROBADA` es terminal y "sin salida" para el negocio.** No refleja si sus líneas ya están en una OC, si se completaron o si quedaron huérfanas. Para saberlo hay que cruzar con `compras_detalle`. Falta un estado derivado (`EN_OC`, `CERRADA`) o una vista.
 2. **SC `APROBADA` / `RECHAZADA` hoy son inalcanzables desde la app.** Sin endpoint, una SC enviada queda en `PENDIENTE` para siempre (salvo que se anule).
-3. **En modo dev nadie puede aprobar.** `ROLES_MODO_DEV = ['SOLICITANTE', 'COMPRADOR']`: ningún usuario tiene `GESTOR_SC` ni `ADMIN`. Aunque existiera el endpoint, el camino de aprobación no se podría probar en Sprint 2, y tampoco la anulación por ADMIN.
+3. ~~**En modo dev nadie puede aprobar.**~~ *Resuelto (08/12/2026): los roles salen de RRHH vía `ROLES_DESDE_RRHH`, y para pruebas se inyectan con `RRHH_ROLES_PRUEBA`.*
 4. **OC: todo el ciclo es inalcanzable desde la app.** Solo existen las OC del seed.
 5. **El saldo de una línea de SC parcialmente comprada no tiene ninguna transición** que lo lleve a una OC (ver §2).
 6. **`CON_PROBLEMAS → COMPLETADA` automática** depende de una entrega complementaria. Si el proveedor nunca completa y nadie resuelve, la OC queda indefinidamente en `CON_PROBLEMAS`. No hay timeout.

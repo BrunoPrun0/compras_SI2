@@ -5,34 +5,15 @@ import { Request } from 'express';
 import type { Entorno } from '../common/config';
 import { ErrorDominio, sinPermiso } from '../common/errores';
 import { EmpleadosRepository } from './empleados.repository';
-import { CLAVE_PUBLICO, CLAVE_ROLES, Rol, UsuarioAutenticado } from './roles';
+import { CLAVE_PUBLICO, CLAVE_ROLES, Rol, rolesInternos, UsuarioAutenticado } from './roles';
 
-/** Roles que asume cualquier empleado en el modo dev (sin login). */
-export const ROLES_MODO_DEV: Rol[] = ['SOLICITANTE', 'COMPRADOR'];
-
-/**
- * Roles adicionales por empleado en el modo dev, para poder probar la aprobación de SC y las
- * acciones de ADMIN. Dos gestores: así cada uno puede resolver las SC del otro (V5).
- * 306 y 308 son los gestores que resolvieron las SC del seed.
- */
-export const ROLES_EXTRA_MODO_DEV: Readonly<Record<number, readonly Rol[]>> = {
-  306: ['GESTOR_SC'], // Máximo Sazo
-  308: ['GESTOR_SC'], // Daniela Infante
-  310: ['ADMIN'], // Bastián Salinas
-};
-
-/** Roles de un empleado en el modo dev. */
-export const rolesModoDev = (idEmpleado: number): Rol[] => [
-  ...ROLES_MODO_DEV,
-  ...(ROLES_EXTRA_MODO_DEV[idEmpleado] ?? []),
-];
 export const HEADER_EMPLEADO = 'x-empleado-id';
 const MAX_INT_PG = 2_147_483_647;
 
 /**
  * Guard global: autentica y valida el rol en cada endpoint (RT2, V11).
- * - AUTH_MODE=dev: el usuario viene del header X-Empleado-Id y tiene SOLICITANTE + COMPRADOR
- *   (más los roles de ROLES_EXTRA_MODO_DEV).
+ * - AUTH_MODE=dev: el usuario viene del header X-Empleado-Id. Sus roles salen de sus roles de
+ *   RRHH (más los inyectados en RRHH_ROLES_PRUEBA) traducidos con ROLES_DESDE_RRHH.
  * - AUTH_MODE=jwt: Sprint 3 (login con RRHH). Los controladores no cambian.
  */
 @Injectable()
@@ -89,8 +70,11 @@ export class AuthGuard implements CanActivate {
     if (id <= 0 || id > MAX_INT_PG) {
       throw new ErrorDominio('NO_AUTENTICADO', `X-Empleado-Id inválido: "${valor}"`);
     }
-    const empleado = await this.empleados.porId(id);
-    if (!empleado) throw new ErrorDominio('NO_AUTENTICADO', `El empleado ${id} no existe`);
-    return { ...empleado, roles: rolesModoDev(id) };
+    const empleado = await this.empleados.paraSesion(id);
+    if (!empleado) {
+      throw new ErrorDominio('NO_AUTENTICADO', `El empleado ${id} no existe o no está activo`);
+    }
+    const { rolesRrhh, ...ref } = empleado;
+    return { ...ref, roles: rolesInternos(rolesRrhh) };
   }
 }

@@ -8,6 +8,7 @@ import { Entorno, validarEntorno } from './common/config';
 import { FiltroErrores } from './common/filtro-errores.filter';
 import { HistorialModule } from './historial/historial.module';
 import { IntegracionModule } from './integracion/integracion.module';
+import { RecepcionesModule } from './integracion/logistica/recepciones.module';
 import { OrdenesModule } from './ordenes/ordenes.module';
 import { ProveedoresModule } from './proveedores/proveedores.module';
 import { SolicitudesModule } from './solicitudes/solicitudes.module';
@@ -38,6 +39,7 @@ import { SolicitudesModule } from './solicitudes/solicitudes.module';
     AuthModule,
     HistorialModule,
     IntegracionModule,
+    RecepcionesModule,
     CatalogoModule,
     ProveedoresModule,
     OrdenesModule,

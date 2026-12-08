@@ -19,9 +19,9 @@
 -- Requisitos:
 --   * database/schema/01, 02 y 03 ya ejecutados.
 --   * Productos 1..37 en inventario.inv_producto (catálogo real de Inventario).
---   * Empleados 301..310. RRHH aún no publica rrhh_empleado (27/10/2026); se usan
---     los ids de logistica.test_log_rrhh_empleado, la misma tabla que lee el
---     backend (RRHH_EMPLEADO_TABLE). Revisar cuando RRHH publique su tabla.
+--   * Empleados 301..310 de logistica.test_log_rrhh_empleado, la tabla que lee el
+--     backend con FUENTE_EMPLEADOS=prueba. NO existen en rrhh.empleado: hay que
+--     remaparlos antes de pasar a FUENTE_EMPLEADOS=rrhh (docs/decisiones.md §1.1).
 --
 -- Fechas: se escriben en hora de Chile y se guardan en UTC (convención del
 -- backend, ver backend/src/common/fechas.ts). Folios: SC-AAAA-NNNNN / OC-AAAA-NNNNN.
