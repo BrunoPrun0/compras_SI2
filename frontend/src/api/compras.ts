@@ -11,6 +11,7 @@ import type {
   SolicitudDetalle,
   SolicitudEntrada,
   SolicitudResumen,
+  UsuarioActual,
 } from '../types/api';
 import { pedir } from './cliente';
 
@@ -19,7 +20,9 @@ interface Pagina {
   pageSize?: number;
 }
 
-// ---------- Empleados y catálogo (lectura de RRHH e Inventario) ----------
+// ---------- Usuario actual, empleados y catálogo (lectura de RRHH e Inventario) ----------
+
+export const obtenerUsuarioActual = () => pedir<UsuarioActual>('/auth/me');
 
 export const listarEmpleados = (q?: string) => pedir<EmpleadoRef[]>('/empleados', { query: { q } });
 
@@ -75,3 +78,9 @@ export const enviarSolicitud = (id: number, confirmarDuplicado = false) =>
 
 export const anularSolicitud = (id: number) =>
   pedir<SolicitudDetalle>(`/solicitudes/${id}/anular`, { metodo: 'POST', cuerpo: {} });
+
+export const aprobarSolicitud = (id: number) =>
+  pedir<SolicitudDetalle>(`/solicitudes/${id}/aprobar`, { metodo: 'POST', cuerpo: {} });
+
+export const rechazarSolicitud = (id: number, motivo: string) =>
+  pedir<SolicitudDetalle>(`/solicitudes/${id}/rechazar`, { metodo: 'POST', cuerpo: { motivo } });

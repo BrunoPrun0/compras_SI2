@@ -55,18 +55,14 @@ export function FormularioOrden({ orden, onCerrar, onGuardada }: Props) {
     () => listarProveedores({ estado: 'ACTIVO', pageSize: 100 }),
     [],
   );
-  const { datos: disponibles, cargando } = usePeticion(() => listarLineasDisponibles(), []);
+  // Al editar, la API también devuelve las líneas propias de la OC (con su cantidad solicitada)
+  const { datos: disponibles, cargando } = usePeticion(
+    () => listarLineasDisponibles(orden?.idOc),
+    [orden?.idOc],
+  );
 
-  // Líneas disponibles + las que ya tiene la OC en edición (esas no salen como disponibles)
+  // Primero las líneas de la OC en edición, luego el resto de las disponibles
   const filas = useMemo<Fila[]>(() => {
-    const propias: Fila[] =
-      orden?.lineas.map((l) => ({
-        idScDetalle: l.idScDetalle,
-        folioSc: l.folioSc,
-        solicitante: null,
-        producto: l.producto,
-        maximo: null,
-      })) ?? [];
     const libres: Fila[] =
       disponibles?.map((d) => ({
         idScDetalle: d.idScDetalle,
@@ -75,10 +71,20 @@ export function FormularioOrden({ orden, onCerrar, onGuardada }: Props) {
         producto: d.producto,
         maximo: d.cantidadSolicitada,
       })) ?? [];
-    return [
-      ...propias,
-      ...libres.filter((l) => !propias.some((p) => p.idScDetalle === l.idScDetalle)),
-    ];
+    const porId = new Map(libres.map((f) => [f.idScDetalle, f]));
+    const propias: Fila[] =
+      orden?.lineas.map(
+        (l) =>
+          porId.get(l.idScDetalle) ?? {
+            idScDetalle: l.idScDetalle,
+            folioSc: l.folioSc,
+            solicitante: null,
+            producto: l.producto,
+            maximo: null,
+          },
+      ) ?? [];
+    const idsPropias = new Set(propias.map((p) => p.idScDetalle));
+    return [...propias, ...libres.filter((l) => !idsPropias.has(l.idScDetalle))];
   }, [disponibles, orden]);
 
   const texto = filtro.trim().toLowerCase();

@@ -18,7 +18,10 @@ import {
   DuplicadoScDto,
   DuplicadosQuery,
   EnviarSolicitudDto,
+  LineaDisponibleDto,
+  LineasDisponiblesQuery,
   ListarSolicitudesQuery,
+  RechazarSolicitudDto,
   SolicitudDetalleDto,
   SolicitudPaginadoDto,
   SolicitudResumenDto,
@@ -47,6 +50,16 @@ export class SolicitudesController {
   @ApiOkResponse({ type: [DuplicadoScDto] })
   duplicados(@Query() query: DuplicadosQuery): Promise<DuplicadoScDto[]> {
     return this.service.duplicados(query.productos);
+  }
+
+  @Get('lineas-disponibles')
+  @Roles('COMPRADOR', 'ADMIN')
+  @ApiOperation({
+    summary: 'Líneas de SC APROBADA sin OC activa (para armar una OC); idOc incluye las de esa OC',
+  })
+  @ApiOkResponse({ type: [LineaDisponibleDto] })
+  lineasDisponibles(@Query() query: LineasDisponiblesQuery): Promise<LineaDisponibleDto[]> {
+    return this.service.lineasDisponibles(query);
   }
 
   @Get(':id')
@@ -110,5 +123,30 @@ export class SolicitudesController {
     @Usuario() usuario: UsuarioAutenticado,
   ): Promise<SolicitudDetalleDto> {
     return this.service.anular(id, usuario);
+  }
+
+  @Post(':id/aprobar')
+  @HttpCode(200)
+  @Roles('GESTOR_SC')
+  @ApiOperation({ summary: 'PENDIENTE → APROBADA (V5: nunca una SC propia)' })
+  @ApiOkResponse({ type: SolicitudDetalleDto })
+  aprobar(
+    @Param('id', ParseIntPipe) id: number,
+    @Usuario() usuario: UsuarioAutenticado,
+  ): Promise<SolicitudDetalleDto> {
+    return this.service.aprobar(id, usuario);
+  }
+
+  @Post(':id/rechazar')
+  @HttpCode(200)
+  @Roles('GESTOR_SC')
+  @ApiOperation({ summary: 'PENDIENTE → RECHAZADA (V4: motivo ≥ 10 caracteres; V5)' })
+  @ApiOkResponse({ type: SolicitudDetalleDto })
+  rechazar(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: RechazarSolicitudDto,
+    @Usuario() usuario: UsuarioAutenticado,
+  ): Promise<SolicitudDetalleDto> {
+    return this.service.rechazar(id, dto, usuario);
   }
 }

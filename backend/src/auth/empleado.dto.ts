@@ -1,4 +1,6 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { IsOptional, IsString, MaxLength } from 'class-validator';
+import { ROLES, Rol } from './roles';
 
 export class EmpleadoRefDto {
   idEmpleado!: number;
@@ -11,4 +13,9 @@ export class BuscarEmpleadosQuery {
   @IsString()
   @MaxLength(100)
   q?: string;
+}
+
+export class UsuarioActualDto extends EmpleadoRefDto {
+  @ApiProperty({ enum: ROLES, isArray: true })
+  roles!: Rol[];
 }

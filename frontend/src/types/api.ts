@@ -9,9 +9,15 @@ export type Fecha = string;
 /** ISO 8601 con zona: "2026-10-26T14:30:00-03:00" */
 export type FechaHora = string;
 
+export type Rol = 'SOLICITANTE' | 'GESTOR_SC' | 'COMPRADOR' | 'INVENTARIO' | 'ADMIN';
+
 export interface EmpleadoRef {
   idEmpleado: number;
   nombre: string;
+}
+
+export interface UsuarioActual extends EmpleadoRef {
+  roles: Rol[];
 }
 
 export interface Producto {

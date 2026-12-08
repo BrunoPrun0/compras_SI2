@@ -65,6 +65,14 @@ export class DuplicadoScDto {
   cantidad!: number;
 }
 
+export class LineaDisponibleDto {
+  idScDetalle!: number;
+  folioSc!: string;
+  solicitante!: EmpleadoRefDto;
+  producto!: ProductoDto;
+  cantidadSolicitada!: number;
+}
+
 // ---------- Entradas ----------
 
 export class LineaScEntradaDto {
@@ -123,6 +131,15 @@ export class EnviarSolicitudDto {
   confirmarDuplicado?: boolean;
 }
 
+export class RechazarSolicitudDto {
+  /** V4: obligatorio, al menos 10 caracteres (se valida en el servicio para responder SC_MOTIVO_RECHAZO_REQUERIDO) */
+  @Transform(recortar)
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  motivo?: string | null;
+}
+
 export class ListarSolicitudesQuery extends PaginacionQuery {
   @IsOptional()
   @IsIn(ESTADOS_SC)
@@ -154,6 +171,21 @@ export class ListarSolicitudesQuery extends PaginacionQuery {
   @IsString()
   @MaxLength(100)
   q?: string;
+}
+
+export class LineasDisponiblesQuery {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  idProducto?: number;
+
+  /** OC en edición: sus propias líneas también se devuelven como disponibles */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  idOc?: number;
 }
 
 export class DuplicadosQuery {

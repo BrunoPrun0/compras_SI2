@@ -520,7 +520,8 @@ export function obtenerOrden(id: number): Promise<OrdenDetalle> {
   return oc ? esperar(oc) : fallar(404, 'NO_ENCONTRADO', 'La orden de compra no existe.');
 }
 
-export function listarLineasDisponibles(): Promise<LineaDisponible[]> {
+// El mock ignora idOc: el formulario igual muestra las líneas propias de la OC en edición.
+export function listarLineasDisponibles(_idOc?: number): Promise<LineaDisponible[]> {
   return esperar(disponibles);
 }
 
