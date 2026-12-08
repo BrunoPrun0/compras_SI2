@@ -86,7 +86,7 @@ erDiagram
     %% ===================== Entidades externas (solo lectura) =====================
 
     rrhh_rrhh_empleado {
-        int     id_empleado PK "Hoy se lee logistica.test_log_rrhh_empleado (RRHH_EMPLEADO_TABLE)"
+        int     id_empleado PK "FUENTE_EMPLEADOS: prueba = logistica.test_log_rrhh_empleado, rrhh = rrhh.empleado"
         varchar nombre         "tipo supuesto"
     }
 

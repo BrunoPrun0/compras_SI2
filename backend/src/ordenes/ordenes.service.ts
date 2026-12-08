@@ -13,6 +13,7 @@ import {
   fechaLocal,
   sqlFinDiaLocal,
   sqlInicioDiaLocal,
+  ZONA_SISTEMA,
 } from '../common/fechas';
 import { generarFolio } from '../common/folios';
 import { validarTransicion } from '../common/maquina-estados';
@@ -216,7 +217,11 @@ export class OrdenesService {
     return this.detalle(id);
   }
 
-  /** BORRADOR | EMITIDA → CANCELADA, con motivo. Las líneas quedan libres para otra OC. */
+  /**
+   * BORRADOR | EMITIDA → CANCELADA, con motivo. Las líneas quedan libres para otra OC.
+   * Una OC EMITIDA que ya recibió mercadería en Logística no se cancela: Inventario ya ingresó ese
+   * stock. Se espera la sincronización (pasa a CON_PROBLEMAS) y se usa `resolver` (I-8).
+   */
   async cancelar(
     id: number,
     dto: CancelarOrdenDto,
@@ -225,6 +230,15 @@ export class OrdenesService {
     await this.ds.transaction(async (m) => {
       const oc = await this.bloquear(m, id);
       const regla = this.validar(oc, 'cancelar', usuario);
+      const { cantidad } = await this.recepciones(m, id);
+      if (cantidad > 0) {
+        throw new ErrorDominio(
+          'TRANSICION_INVALIDA',
+          `La orden ya tiene ${cantidad} recepción(es) en Logística y no se puede cancelar. ` +
+            'Cuando se sincronice quedará CON_PROBLEMAS y podrás resolverla',
+          { accion: 'cancelar', estadoActual: oc.estado, recepciones: cantidad },
+        );
+      }
       await this.cambiarEstado(m, oc, regla.hacia, usuario, {
         comentario: dto.motivo,
         extra: { motivoCancelacion: dto.motivo },
@@ -235,8 +249,8 @@ export class OrdenesService {
 
   /**
    * CON_PROBLEMAS → COMPLETADA (se acepta lo recibido) | CANCELADA (se cancela lo que falta).
-   * Fecha de recepción al aceptar: provisoriamente hoy; con la integración de Logística será la
-   * de la última recepción registrada (docs/correccion_bpmn.md §5).
+   * Fecha de recepción al aceptar: el día (hora de Chile) de la última recepción registrada en
+   * Logística; hoy, si no hay ninguna (docs/correccion_bpmn.md §5).
    */
   async resolver(
     id: number,
@@ -251,10 +265,11 @@ export class OrdenesService {
         completa ? 'resolverCompletada' : 'resolverCancelada',
         usuario,
       );
+      const { ultimoDia } = completa ? await this.recepciones(m, id) : { ultimoDia: null };
       await this.cambiarEstado(m, oc, regla.hacia, usuario, {
         comentario: dto.comentario,
         extra: completa
-          ? { fechaRecepcionReal: fechaLocal() }
+          ? { fechaRecepcionReal: ultimoDia ?? fechaLocal() }
           : { motivoCancelacion: dto.comentario },
       });
     });
@@ -273,6 +288,23 @@ export class OrdenesService {
       .getOne();
     if (!oc) throw noEncontrado('Orden de compra', id);
     return oc;
+  }
+
+  /**
+   * Recepciones de la OC en Logística (logistica.log_recepcion): cuántas hay y el día de la última
+   * en hora de Chile (fecha_recepcion es timestamp sin zona escrito en UTC).
+   */
+  private async recepciones(
+    m: EntityManager,
+    id: number,
+  ): Promise<{ cantidad: number; ultimoDia: string | null }> {
+    const [fila]: { cantidad: number; ultimo_dia: string | null }[] = await m.query(
+      `SELECT count(*)::int AS cantidad,
+              (MAX(fecha_recepcion) AT TIME ZONE 'UTC' AT TIME ZONE '${ZONA_SISTEMA}')::date::text AS ultimo_dia
+       FROM logistica.log_recepcion WHERE id_oc = $1`,
+      [id],
+    );
+    return { cantidad: fila.cantidad, ultimoDia: fila.ultimo_dia };
   }
 
   private validar(oc: OrdenCompra, accion: AccionOc, usuario: UsuarioAutenticado) {

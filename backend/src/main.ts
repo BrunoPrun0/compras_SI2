@@ -42,7 +42,7 @@ async function bootstrap() {
     .setTitle('LESGO · Módulo Compras')
     .setDescription(
       'Contrato vivo de la API (docs/decisiones.md §5). Errores: `{statusCode, code, message, details?}`. ' +
-        'En AUTH_MODE=dev el usuario va en el header X-Empleado-Id (roles SOLICITANTE + COMPRADOR; 306 y 308 además GESTOR_SC, 310 además ADMIN).',
+        'En AUTH_MODE=dev el usuario va en el header X-Empleado-Id. Sus roles salen de sus roles de RRHH (más RRHH_ROLES_PRUEBA), traducidos con ROLES_DESDE_RRHH (src/auth/roles.ts).',
     )
     .setVersion('sprint-2')
     .addApiKey({ type: 'apiKey', in: 'header', name: 'X-Empleado-Id' }, 'empleado')

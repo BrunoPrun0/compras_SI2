@@ -1,3 +1,12 @@
+import { ROLES_DESDE_RRHH } from '../auth/roles';
+
+/** De dónde salen los empleados: tabla de prueba de Logística o los maestros reales de RRHH. */
+export const FUENTES_EMPLEADOS = ['prueba', 'rrhh'] as const;
+export type FuenteEmpleados = (typeof FUENTES_EMPLEADOS)[number];
+
+/** id de empleado → nombres de rol de RRHH inyectados para pruebas. */
+export type RolesInyectados = Readonly<Record<number, readonly string[]>>;
+
 /** Validación del entorno al arrancar: si falta algo, el backend no levanta. */
 export interface Entorno {
   PORT: number;
@@ -11,11 +20,13 @@ export interface Entorno {
   DB_POOL_MAX: number;
   CORS_ORIGIN: string;
   AUTH_MODE: 'dev' | 'jwt';
-  RRHH_EMPLEADO_TABLE: string;
+  FUENTE_EMPLEADOS: FuenteEmpleados;
+  RRHH_ROLES_PRUEBA: RolesInyectados;
+  /** Cada cuántos minutos se sincronizan las recepciones de Logística (0 = sin timer). */
+  RECEPCIONES_SYNC_MINUTOS: number;
 }
 
-const REQUERIDAS = ['DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASSWORD'] as const;
-const TABLA_CALIFICADA = /^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$/;
+const REQUERIDAS = ['DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'FUENTE_EMPLEADOS'] as const;
 
 export function validarEntorno(env: Record<string, unknown>): Entorno {
   const faltan = REQUERIDAS.filter((k) => !env[k]);
@@ -24,9 +35,16 @@ export function validarEntorno(env: Record<string, unknown>): Entorno {
   const authMode = String(env.AUTH_MODE ?? 'dev');
   if (authMode !== 'dev' && authMode !== 'jwt') throw new Error('AUTH_MODE debe ser "dev" o "jwt"');
 
-  const tablaEmpleado = String(env.RRHH_EMPLEADO_TABLE || 'rrhh.rrhh_empleado');
-  if (!TABLA_CALIFICADA.test(tablaEmpleado)) {
-    throw new Error('RRHH_EMPLEADO_TABLE debe ser "schema.tabla" en minúsculas');
+  const fuente = String(env.FUENTE_EMPLEADOS);
+  if (!(FUENTES_EMPLEADOS as readonly string[]).includes(fuente)) {
+    throw new Error(
+      `FUENTE_EMPLEADOS debe ser ${FUENTES_EMPLEADOS.map((f) => `"${f}"`).join(' o ')}`,
+    );
+  }
+
+  const minutosSync = String(env.RECEPCIONES_SYNC_MINUTOS ?? '5').trim() || '5';
+  if (!/^\d{1,4}$/.test(minutosSync) || Number(minutosSync) > 1440) {
+    throw new Error('RECEPCIONES_SYNC_MINUTOS debe ser un entero entre 0 y 1440 (0 = sin timer)');
   }
 
   return {
@@ -41,6 +59,43 @@ export function validarEntorno(env: Record<string, unknown>): Entorno {
     DB_POOL_MAX: Number(env.DB_POOL_MAX || 5),
     CORS_ORIGIN: String(env.CORS_ORIGIN || 'http://localhost:5173'),
     AUTH_MODE: authMode,
-    RRHH_EMPLEADO_TABLE: tablaEmpleado,
+    FUENTE_EMPLEADOS: fuente as FuenteEmpleados,
+    RRHH_ROLES_PRUEBA: parsearRolesPrueba(String(env.RRHH_ROLES_PRUEBA ?? '')),
+    RECEPCIONES_SYNC_MINUTOS: Number(minutosSync),
   };
+}
+
+/**
+ * `RRHH_ROLES_PRUEBA=306:JEFE_COMPRAS,310:Administrador+ANALISTA_COMPRAS` → { 306: [...], 310: [...] }.
+ * Separadores `,` y `+`: no los interpreta el shell si alguien carga el .env con `source`
+ * (con `;` el shell corta la variable y el backend recibe solo la primera entrada).
+ * Solo para pruebas, mientras RRHH no asigna los roles de Compras. Los nombres deben ser roles
+ * de RRHH conocidos por ROLES_DESDE_RRHH: un nombre mal escrito no daría ningún permiso, así que
+ * se rechaza al arrancar. Vacío = sin inyección.
+ */
+export function parsearRolesPrueba(valor: string): RolesInyectados {
+  const resultado: Record<number, string[]> = {};
+  const validos = Object.keys(ROLES_DESDE_RRHH);
+  for (const tramo of valor
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean)) {
+    const [idTexto, nombresTexto, ...resto] = tramo.split(':').map((p) => p.trim());
+    if (!/^\d{1,10}$/.test(idTexto) || !nombresTexto || resto.length) {
+      throw new Error(`RRHH_ROLES_PRUEBA: "${tramo}" debe tener la forma idEmpleado:ROL[+ROL]`);
+    }
+    const nombres = nombresTexto
+      .split('+')
+      .map((n) => n.trim())
+      .filter(Boolean);
+    const desconocidos = nombres.filter((n) => !validos.includes(n));
+    if (desconocidos.length) {
+      throw new Error(
+        `RRHH_ROLES_PRUEBA: rol(es) ${desconocidos.join(', ')} desconocido(s). Válidos: ${validos.join(', ')}`,
+      );
+    }
+    const id = Number(idTexto);
+    resultado[id] = [...new Set([...(resultado[id] ?? []), ...nombres])];
+  }
+  return resultado;
 }
