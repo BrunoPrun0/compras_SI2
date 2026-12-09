@@ -158,3 +158,22 @@ export interface OrdenEntrada {
 }
 
 export type ResultadoResolucion = 'COMPLETADA' | 'CANCELADA';
+
+// GET /integracion/stock-bajo-minimo (vista inventario.v_kpi_stock_bajo_bodega)
+export interface BodegaBajoMinimo {
+  idBodega: number;
+  nombreBodega: string;
+  cantidadDisponible: number;
+  cantidadMinima: number;
+  deficit: number;
+  esQuiebre: boolean;
+}
+
+export interface AlertaStock {
+  producto: Producto;
+  deficitTotal: number;
+  esQuiebre: boolean;
+  cantidadEnTransito: number;
+  cantidadSugerida: number;
+  bodegas: BodegaBajoMinimo[];
+}

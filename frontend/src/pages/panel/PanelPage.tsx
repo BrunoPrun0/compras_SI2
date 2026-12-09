@@ -1,11 +1,15 @@
 import { ClipboardList, FilePen, Package, Users } from 'lucide-react';
-import { listarProductos, listarProveedores, listarSolicitudes } from '../../api/compras';
+import {
+  listarAlertasStock,
+  listarProductos,
+  listarProveedores,
+  listarSolicitudes,
+} from '../../api/compras';
 import { PageHeader } from '../../components/PageHeader';
-import { AlertaError } from '../../components/ui';
+import { AlertaError, FilaMensaje } from '../../components/ui';
 import { usePeticion } from '../../hooks/usePeticion';
 
-// Contadores reales a partir de los listados (solo se usa `total`). Los de órdenes de compra
-// llegan en Sprint 3 con GET /panel/resumen.
+// Contadores reales a partir de los listados (solo se usa `total`).
 async function cargarIndicadores() {
   const [pendientes, borradores, proveedores, productos] = await Promise.all([
     listarSolicitudes({ estado: 'PENDIENTE', pageSize: 1 }),
@@ -21,8 +25,12 @@ async function cargarIndicadores() {
   ];
 }
 
+/** Cuántos productos bajo mínimo se muestran en el panel (los más urgentes primero). */
+const MAX_ALERTAS = 10;
+
 export function PanelPage() {
   const { datos, error, cargando } = usePeticion(cargarIndicadores, []);
+  const alertas = usePeticion(listarAlertasStock, []);
 
   return (
     <div className="content-container">
@@ -47,11 +55,56 @@ export function PanelPage() {
       )}
       {cargando && !datos && <p className="placeholder-description">Cargando indicadores…</p>}
 
-      <section className="content-placeholder-area" aria-label="Próximos indicadores">
-        <p>
-          Los indicadores de órdenes de compra (emitidas, con problemas y gasto del mes) se
-          incorporan en el Sprint 3, junto con la gestión de órdenes.
+      <section className="card" aria-label="Stock bajo mínimo" aria-busy={alertas.cargando}>
+        <h3 className="subtitulo">Stock bajo mínimo (Inventario)</h3>
+        <p className="texto-secundario">
+          Productos bajo su stock mínimo en al menos una bodega. «Sugerido» descuenta lo que ya
+          está en órdenes emitidas.
+          {alertas.datos && alertas.datos.length > MAX_ALERTAS &&
+            ` Se muestran los ${MAX_ALERTAS} más urgentes de ${alertas.datos.length}.`}
         </p>
+        <AlertaError error={alertas.error} />
+        <div className="tabla-contenedor">
+          <table className="tabla">
+            <thead>
+              <tr>
+                <th>SKU</th>
+                <th>Set</th>
+                <th>Bodegas bajo mínimo</th>
+                <th className="num">Déficit</th>
+                <th className="num">En tránsito</th>
+                <th className="num">Sugerido</th>
+              </tr>
+            </thead>
+            <tbody>
+              {alertas.cargando && !alertas.datos && (
+                <FilaMensaje columnas={6}>Cargando…</FilaMensaje>
+              )}
+              {alertas.datos?.length === 0 && (
+                <FilaMensaje columnas={6}>Ningún producto está bajo su stock mínimo.</FilaMensaje>
+              )}
+              {alertas.datos?.slice(0, MAX_ALERTAS).map((a) => (
+                <tr key={a.producto.idProducto}>
+                  <td className="mono">{a.producto.sku}</td>
+                  <td>
+                    {a.producto.nombre}{' '}
+                    {a.esQuiebre && <span className="badge badge-con-problemas">Quiebre</span>}
+                  </td>
+                  <td className="texto-secundario">
+                    {a.bodegas
+                      .map((b) => `${b.nombreBodega} (${b.cantidadDisponible}/${b.cantidadMinima})`)
+                      .join(', ')}
+                  </td>
+                  <td className="num">{a.deficitTotal}</td>
+                  <td className="num">{a.cantidadEnTransito}</td>
+                  <td className="num">
+                    <strong>{a.cantidadSugerida}</strong>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
     </div>
   );

@@ -46,6 +46,7 @@ async function bootstrap() {
     )
     .setVersion('sprint-2')
     .addApiKey({ type: 'apiKey', in: 'header', name: 'X-Empleado-Id' }, 'empleado')
+    .addApiKey({ type: 'apiKey', in: 'header', name: 'X-Api-Key' }, 'api-key')
     .addSecurityRequirements('empleado')
     .build();
   SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, doc), {

@@ -113,7 +113,17 @@ describe('V9: emitir la OC', () => {
     cantidadLineas: 2,
     fechaEntregaEsperada: '2026-12-20',
     hoy: '2026-12-08',
+    productosInactivos: [],
   };
+
+  it('producto dado de baja por Inventario → OC_INCOMPLETA con sus ids', () => {
+    const emitir = () =>
+      revisarEmision({ ...ok, productosInactivos: [{ idProducto: 31, nombre: 'Set 31' }] });
+    expect(codigo(emitir)).toBe('OC_INCOMPLETA');
+    expect(emitir).toThrow(
+      expect.objectContaining({ detalles: { productosInactivos: [31] } }) as unknown as Error,
+    );
+  });
 
   it('completa → sin error', () => {
     expect(codigo(() => revisarEmision(ok))).toBeNull();

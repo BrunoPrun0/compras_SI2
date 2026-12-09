@@ -24,6 +24,8 @@ export interface Entorno {
   RRHH_ROLES_PRUEBA: RolesInyectados;
   /** Cada cuántos minutos se sincronizan las recepciones de Logística (0 = sin timer). */
   RECEPCIONES_SYNC_MINUTOS: number;
+  /** Clave que envía Finanzas en X-Api-Key ('' = integración con Finanzas deshabilitada). */
+  API_KEY_FINANZAS: string;
 }
 
 const REQUERIDAS = ['DB_HOST', 'DB_NAME', 'DB_USER', 'DB_PASSWORD', 'FUENTE_EMPLEADOS'] as const;
@@ -47,6 +49,13 @@ export function validarEntorno(env: Record<string, unknown>): Entorno {
     throw new Error('RECEPCIONES_SYNC_MINUTOS debe ser un entero entre 0 y 1440 (0 = sin timer)');
   }
 
+  const apiKeyFinanzas = String(env.API_KEY_FINANZAS ?? '').trim();
+  if (apiKeyFinanzas && !/^[A-Za-z0-9_-]{24,}$/.test(apiKeyFinanzas)) {
+    throw new Error(
+      'API_KEY_FINANZAS debe tener al menos 24 caracteres (letras, números, - o _), o quedar vacía',
+    );
+  }
+
   return {
     PORT: Number(env.PORT ?? 3000),
     DB_HOST: String(env.DB_HOST),
@@ -62,6 +71,7 @@ export function validarEntorno(env: Record<string, unknown>): Entorno {
     FUENTE_EMPLEADOS: fuente as FuenteEmpleados,
     RRHH_ROLES_PRUEBA: parsearRolesPrueba(String(env.RRHH_ROLES_PRUEBA ?? '')),
     RECEPCIONES_SYNC_MINUTOS: Number(minutosSync),
+    API_KEY_FINANZAS: apiKeyFinanzas,
   };
 }
 

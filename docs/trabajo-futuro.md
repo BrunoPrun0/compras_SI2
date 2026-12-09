@@ -16,8 +16,8 @@ HALF DONE -> HD
 | Estado | BD (CHECK final) | Backend (`ESTADOS_*`) | Máquina / servicio | `decisiones.md` | Observación |
 |---|---|---|---|---|---|
 | SC `BORRADOR`, `PENDIENTE`, `ANULADA` |  | R | R | R | OK |
-| SC `APROBADA`, `RECHAZADA` | R | R | HD **sin endpoint ni servicio** | ✅ | Hoy solo se llega a estos estados por el seed. `backend/src/aprobaciones/` está vacío |
-| OC `BORRADOR` … `CANCELADA` | R | R | TD no hay `MAQUINA_OC`, servicio ni controlador | R | `OrdenesModule` solo registra entidades ("Endpoints en Sprint 3") |
+| SC `APROBADA`, `RECHAZADA` | R | R | R | R | *Resuelto (09/12/2026): `POST /solicitudes/:id/aprobar` y `/rechazar` (V4, V5)* |
+| OC `BORRADOR` … `CANCELADA` | R | R | R | R | *Resuelto (09/12/2026): `MAQUINA_OC`, `OrdenesService` y `OrdenesController` (crear, editar, emitir, cancelar, resolver); EMITIDA → COMPLETADA / CON_PROBLEMAS por el sincronizador de recepciones* |
 
 ### 1.2 Reglas y datos
 
@@ -34,14 +34,14 @@ HALF DONE -> HD
 
 | Tema | Situación actual | Qué falta |
 |---|---|---|
-| **Aprobación / rechazo de SC** | Solo en la máquina de estados | Endpoint, servicio que guarde `id_gestor`, `fecha_resolucion` y `motivo_rechazo` en la misma transacción, y la validación V4 (≥ 10 caracteres) |
+| ~~**Aprobación / rechazo de SC**~~ | *Resuelto (09/12/2026)* | — |
 | **Rechazo con corrección** | `RECHAZADA` es terminal | No hay "devolver a borrador para corregir". El solicitante tiene que crear una SC nueva y se pierde la trazabilidad con la original (el seed S06 dice "reenviar en enero") |
 | **Anulación de SC** | No pide motivo (`cambiarEstado` sin `comentario`) | Motivo obligatorio, sobre todo cuando ADMIN anula una SC ajena |
 | **Cierre / anulación de SC APROBADA** | No hay transición de salida | Si la necesidad desaparece, las líneas quedan "disponibles" para siempre y siguen gatillando la advertencia V3 de duplicados |
 | **Saldo de línea de SC** | V8 permite pedir menos de lo solicitado, pero V7 marca la línea como usada | El saldo no pedido **no se puede comprar nunca** (no se puede volver a usar la línea mientras haya una OC no cancelada). Falta permitir varias OC por línea mientras Σ cantidades ≤ solicitada, o un estado "parcial" |
 | **Aprobación de OC por monto** | El COMPRADOR emite cualquier monto sin segunda firma | Umbral configurable (p. ej. total > X CLP), con aprobación de un rol superior y un estado `POR_APROBAR` o similar. La SC no tiene montos, así que el control solo es posible en la OC |
 | **Segregación de funciones** | V5 impide que el gestor apruebe su propia SC | Nada impide que el solicitante de la SC sea el comprador que emite la OC de esas líneas, ni que un mismo empleado tenga GESTOR_SC y COMPRADOR y cierre todo el ciclo |
-| **Cancelar una OC EMITIDA con recepciones parciales** | `decisiones.md` permite `EMITIDA → CANCELADA` sin condiciones | Bloquearlo si ya hay `log_recepcion` asociada, o exigir un flujo de devolución |
+| ~~**Cancelar una OC EMITIDA con recepciones parciales**~~ | *Resuelto (09/12/2026): se rechaza si hay `log_recepcion` o `inv_recepciones_compra` de la OC* | Sigue faltando un flujo de devolución al proveedor (fila siguiente) |
 | **Devoluciones al proveedor** | No existe | Productos dañados o sobrantes: devolución, nota de crédito, reposición. `CON_PROBLEMAS` solo deja resolver como COMPLETADA o CANCELADA |
 | **Ajuste de montos al resolver** | Resolver como COMPLETADA con faltantes deja el `total` original | Recalcular, o registrar el monto efectivamente recibido. Si no, el KPI de gasto y el `precioReferencia` quedan inflados |
 | **`fecha_recepcion_real` en resolución manual** | La regla solo cubre la recepción conforme automática | **[Supuesto]**: no está definido qué fecha se guarda cuando el comprador resuelve a mano. Sin ella, el KPI de cumplimiento de plazos excluye esas OC |
@@ -55,9 +55,9 @@ HALF DONE -> HD
 ## 3. Estados sin salida y transiciones imposibles
 
 1. **SC `APROBADA` es terminal y "sin salida" para el negocio.** No refleja si sus líneas ya están en una OC, si se completaron o si quedaron huérfanas. Para saberlo hay que cruzar con `compras_detalle`. Falta un estado derivado (`EN_OC`, `CERRADA`) o una vista.
-2. **SC `APROBADA` / `RECHAZADA` hoy son inalcanzables desde la app.** Sin endpoint, una SC enviada queda en `PENDIENTE` para siempre (salvo que se anule).
+2. ~~**SC `APROBADA` / `RECHAZADA` hoy son inalcanzables desde la app.**~~ *Resuelto (09/12/2026): existen los endpoints de aprobar y rechazar.*
 3. ~~**En modo dev nadie puede aprobar.**~~ *Resuelto (08/12/2026): los roles salen de RRHH vía `ROLES_DESDE_RRHH`, y para pruebas se inyectan con `RRHH_ROLES_PRUEBA`.*
-4. **OC: todo el ciclo es inalcanzable desde la app.** Solo existen las OC del seed.
+4. ~~**OC: todo el ciclo es inalcanzable desde la app.**~~ *Resuelto (09/12/2026): el ciclo completo se opera desde la app.*
 5. **El saldo de una línea de SC parcialmente comprada no tiene ninguna transición** que lo lleve a una OC (ver §2).
 6. **`CON_PROBLEMAS → COMPLETADA` automática** depende de una entrega complementaria. Si el proveedor nunca completa y nadie resuelve, la OC queda indefinidamente en `CON_PROBLEMAS`. No hay timeout.
 7. **El historial puede registrar transiciones imposibles.** `compras_historial_estado` no valida que `estado_anterior → estado_nuevo` sea una transición permitida, ni que los valores pertenezcan al tipo de documento (una fila `SC` con `EMITIDA` se acepta).
@@ -126,7 +126,7 @@ CHECK (estado_nuevo NOT IN ('RECHAZADA','CANCELADA','CON_PROBLEMAS') OR comentar
 ### 5.1 Validaciones
 
 1. **V3 se valida fuera de la transacción en `crear()`.** La validación de líneas y la de duplicados ocurren antes de `ds.transaction`. Como V3 es solo advertencia, el impacto es bajo, pero el patrón no debe copiarse a V7.
-2. **V2 no revalida el producto al aprobar ni al emitir.** Un producto que Inventario desactiva después del envío pasa igual. **[Supuesto]**: no está definido si emitir una OC exige productos activos.
+2. **V2 no revalida el producto al aprobar.** *Al emitir sí (09/12/2026, acuerdo con Inventario): V9 rechaza productos inactivos con `OC_INCOMPLETA`.* Aprobar una SC con un producto dado de baja después del envío sigue pasando.
 3. **Errores de restricción genéricos.** Las violaciones de CHECK (`23514`) se devuelven como `VALIDACION` con el nombre de la restricción. Si una regla vive solo en la BD (por ejemplo, el nuevo `chk_oc_fecha_entrega`), el usuario recibe "Datos inconsistentes" en vez del código de negocio (`OC_INCOMPLETA`).
 
 ### 5.2 Concurrencia

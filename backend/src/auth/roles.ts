@@ -43,12 +43,22 @@ export interface UsuarioAutenticado extends EmpleadoRef {
 
 export const CLAVE_ROLES = 'roles';
 export const CLAVE_PUBLICO = 'publico';
+export const CLAVE_SERVICIO = 'servicio';
+
+/** Módulos externos que llaman a Compras de servidor a servidor, con X-Api-Key. */
+export type Servicio = 'FINANZAS';
 
 /**
  * Roles que pueden usar el endpoint (basta con uno). Todo usuario autenticado tiene SOLICITANTE,
  * así que `@Roles('SOLICITANTE')` equivale a "autenticado".
  */
 export const Roles = (...roles: Rol[]) => SetMetadata(CLAVE_ROLES, roles);
+
+/**
+ * Endpoint SOLO para otro módulo (servidor a servidor): se autentica con el header X-Api-Key y
+ * no acepta usuarios. La clave de cada servicio está en el .env (API_KEY_<SERVICIO>).
+ */
+export const SoloServicio = (servicio: Servicio) => SetMetadata(CLAVE_SERVICIO, servicio);
 
 /** Endpoint sin autenticación. */
 export const Publico = () => SetMetadata(CLAVE_PUBLICO, true);

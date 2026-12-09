@@ -1,5 +1,6 @@
 // Funciones por endpoint (contrato en docs/decisiones.md §5).
 import type {
+  AlertaStock,
   DuplicadoSc,
   EmpleadoRef,
   EstadoProveedor,
@@ -28,6 +29,8 @@ export const listarEmpleados = (q?: string) => pedir<EmpleadoRef[]>('/empleados'
 
 export const listarProductos = (f: Pagina & { q?: string; soloActivos?: boolean } = {}) =>
   pedir<Paginado<Producto>>('/catalogo/productos', { query: { ...f } });
+
+export const listarAlertasStock = () => pedir<AlertaStock[]>('/integracion/stock-bajo-minimo');
 
 // ---------- Proveedores ----------
 

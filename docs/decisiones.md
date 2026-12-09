@@ -14,6 +14,7 @@ Compras es dueño de: **proveedores, solicitudes de compra (SC) y órdenes de co
 | `rrhh.empleado`, `rrhh.empleado_rol`, `rrhh.rol`, `rrhh.usuario` | RRHH | **Solo lectura** (empleados, roles y, más adelante, login) |
 | `log_recepcion` + `log_recepcion_detalle` | Logística | **Solo lectura**: de ahí sale la recepción de cada OC (verificación contra guía y OC) |
 | `inv_stock_bodega` | Inventario | **Solo lectura**: stock físico para mostrar junto al tránsito. Compras no toca stock |
+| `v_kpi_stock_bajo_bodega` (vista) | Inventario | **Solo lectura**: alerta de stock bajo mínimo en el panel (ver abajo) |
 
 ### 1.1 Correspondencia con las tablas de Inventario y Logística
 
@@ -45,7 +46,7 @@ Toda referencia a tablas de otro módulo, en SQL y en las entidades de TypeORM (
 | `precioReferencia` | Último `precio_unitario` pagado en una OC EMITIDA/COMPLETADA (Inventario no guarda precio); `null` si nunca se ha comprado |
 
 **Recepción de una OC** (Logística la registra; Compras solo la lee). Detalle y motivos en `docs/auditoria-logistica.md`.
-- **Contrato con Logística: vistas de solo lectura** (`database/schema/04_vistas_logistica.sql`). Logística lee `compras.v_oc_recepcion` (cabecera) y `compras.v_oc_recepcion_detalle` (saldo por producto), nunca las tablas `compras_*`. Solo aparecen OC `EMITIDA` o `CON_PROBLEMAS`.
+- **Contrato con Logística: vistas de solo lectura** (`database/schema/04_vistas_logistica.sql`, ejecutado en la BD compartida el 09/12/2026). Logística lee `compras.v_oc_recepcion` (cabecera) y `compras.v_oc_recepcion_detalle` (saldo por producto), nunca las tablas `compras_*`. Solo aparecen OC `EMITIDA` o `CON_PROBLEMAS`.
 - Una OC puede tener **varias recepciones** (entregas parciales). Siempre se evalúa el **acumulado** de todas.
 - **Saldo por producto** (una sola fórmula, en la vista, para los dos módulos):
   - `apta = Σ cantidad_recibida − Σ cantidad_danada` (lo que entra a Inventario);
@@ -60,10 +61,19 @@ Toda referencia a tablas de otro módulo, en SQL y en las entidades de TypeORM (
 
 **Stock físico** de un producto = `SUM(inv_stock_bodega.cantidad_disponible)` de todas las bodegas.
 
+**Alerta de stock bajo mínimo** (acordado con Inventario, 09/12/2026): se lee la vista `inventario.v_kpi_stock_bajo_bodega` (una fila por producto activo y bodega con `cantidad_disponible < cantidad_minima`; trae `deficit_unidades` y `es_quiebre`). No se usa su API (`GET /api/v1/stock`): la vista no necesita API key ni que su servidor esté arriba. `GET /integracion/stock-bajo-minimo` agrupa por producto y calcula `cantidadSugerida = max(Σ déficit − unidades en OC EMITIDA, 0)`. Inventario avisa antes de cambiar las columnas de la vista.
+
 **Pedidos pendientes a otros grupos:**
-- Logística: ver la lista de cambios en `docs/auditoria-logistica.md` §6.4. Sus FK `log_recepcion.id_oc → compras_oc` e `id_proveedor → compras_proveedor` están en su `db/ddl/004`, que aún no se ejecuta en la BD compartida (08/12/2026).
+- Logística: ver la lista de cambios en `docs/auditoria-logistica.md` §6.4. ✅ Sus FK `log_recepcion.id_oc → compras_oc` e `id_proveedor → compras_proveedor` (su `db/ddl/004`) ya existen en la BD compartida como `NOT VALID` (09/12/2026); se validan tras la limpieza de las recepciones de prueba (L9).
 - Inventario: ✅ FK `inv_recepciones_compra.id_oc → compras_oc(id_oc)` e `id_proveedor → compras_proveedor(id_proveedor)` ya existen y están validadas (08/12/2026). Por eso no se puede borrar una OC o un proveedor con recepciones en Inventario.
 - RRHH: incorporar al equipo de Compras como empleados y asignarles `JEFE_COMPRAS`, `ANALISTA_COMPRAS` o `ASISTENTE_COMPRAS` (roles 23–25, hoy sin asignar).
+
+**Cuentas por pagar con Finanzas** (acordado el 09/12/2026):
+- Una OC = una cuenta por pagar por su `total` (CLP con IVA). La deuda nace cuando la OC queda **COMPLETADA**. Solo pagos completos y sin registro de facturas en el MVP.
+- Finanzas autoriza el **pago**, no la OC: la OC se emite sin aprobación financiera y el resultado del pago no cambia su estado.
+- Finanzas lee nuestras OC por REST con `X-Api-Key` (`API_KEY_FINANZAS` en `backend/.env`): `GET /integracion/finanzas/ordenes?habilitada=true` y `GET /integracion/finanzas/ordenes/:id_oc` (§5). `habilitada_pago` no es una columna: es `estado = 'COMPLETADA'`. Las OC BORRADOR no se exponen.
+- Su lado: `finanzas.cuenta_pagar` con `UNIQUE (id_oc)` y estados `pendiente`, `parcial` (no se usa), `pagada`, `anulada`. Un pago rechazado deja la cuenta `pendiente`; el motivo va en `autorizacion_financiera.observacion`. No crean FK hacia `compras_oc`: validan la OC por nuestra API.
+- Para mostrar el estado del pago (opcional), Finanzas ofrece `GET /api/finanzas/integracion/compras/ordenes/:id_oc`.
 
 Compras **nunca** crea ni modifica tablas de otros módulos en la BD compartida.
 
@@ -95,7 +105,7 @@ BORRADOR ──emitir──▶ EMITIDA ──recepción conforme──▶ COMPLE
 - OC emitida es **inmutable** (no se editan líneas ni cabecera).
 - `CANCELADA` reemplaza al "Rechazado" del BPMN.
 - Las transiciones EMITIDA → COMPLETADA / CON_PROBLEMAS (y CON_PROBLEMAS → COMPLETADA) las aplica el sincronizador según las recepciones de Logística (regla de conformidad en §1.1).
-- `cancelar` desde EMITIDA se rechaza (`TRANSICION_INVALIDA`) si la OC ya tiene recepciones en Logística.
+- `cancelar` desde EMITIDA se rechaza (`TRANSICION_INVALIDA`) si la OC ya tiene recepciones en Logística (`log_recepcion`) o ingresos de stock en Inventario (`inv_recepciones_compra`): Inventario ingresa antes de que Logística guarde el acta.
 
 Toda transición de SC u OC escribe una fila en `compras_historial_estado` **en la misma transacción**.
 
@@ -113,7 +123,7 @@ Todas se validan **en el servidor** (RT2). El front las repite solo para dar fee
 | V6 | Solo transiciones válidas según el diagrama de estados | `TRANSICION_INVALIDA` |
 | V7 | Cada línea de OC debe venir de una línea de SC APROBADA que no esté en otra OC no cancelada | `OC_LINEA_SIN_RESPALDO`, `OC_LINEA_YA_USADA` |
 | V8 | Cantidad de línea de OC: 0 < cantidad ≤ cantidad solicitada; precio unitario > 0 | `OC_CANTIDAD_INVALIDA`, `OC_PRECIO_INVALIDO` |
-| V9 | Emitir OC exige proveedor ACTIVO, ≥ 1 línea y fecha comprometida ≥ fecha de emisión | `OC_PROVEEDOR_INACTIVO`, `OC_INCOMPLETA` |
+| V9 | Emitir OC exige proveedor ACTIVO, ≥ 1 línea, productos activos en Inventario y fecha comprometida ≥ fecha de emisión | `OC_PROVEEDOR_INACTIVO`, `OC_INCOMPLETA` (`details.productosInactivos` con los ids) |
 | V10 | OC emitida no se modifica | `OC_INMUTABLE` |
 | V11 | Endpoint sin el rol requerido → 403 | `SIN_PERMISO` |
 
@@ -192,6 +202,9 @@ Fechas en ISO 8601. Montos como número (CLP, sin decimales en pantalla).
 | `GET /ordenes/:id/documento` | COMPRADOR, ADMIN | Datos para el documento imprimible (HU4.2) |
 | `GET /integracion/transito?idProducto=` | INVENTARIO, COMPRADOR, ADMIN | Unidades en tránsito por producto (Σ cantidades en OC EMITIDA) |
 | `GET /integracion/oc-emitidas` | INVENTARIO, ADMIN | OC EMITIDA con líneas, cantidades y fecha comprometida (HU6.1) |
+| `GET /integracion/finanzas/ordenes?habilitada=` | servicio Finanzas (`X-Api-Key`) | OC no BORRADOR para cuentas por pagar; `habilitada=true` → solo COMPLETADA → `OrdenFinanzas[]` (snake_case) |
+| `GET /integracion/finanzas/ordenes/:id_oc` | servicio Finanzas (`X-Api-Key`) | Una OC → `OrdenFinanzas`; 404 si no existe o está en BORRADOR |
+| `GET /integracion/stock-bajo-minimo` | autenticado | Productos bajo su mínimo en alguna bodega (vista de Inventario) → `AlertaStock[]`, primero los quiebres y luego por mayor déficit |
 | `POST /integracion/recepciones/sincronizar` | ADMIN (también corre cada `RECEPCIONES_SYNC_MINUTOS`) | Reevalúa las OC EMITIDA / CON_PROBLEMAS con recepciones (§1.1) → `{revisadas, cambios: [{idOc, folio, estadoAnterior, estadoNuevo}], errores: [{idOc, mensaje}]}` |
 | `GET /historial/:tipo/:id` | ADMIN | `tipo` = `SC` \| `OC` (HU5.2) |
 | `GET /panel/resumen` | autenticado | Contadores: SC pendientes, OC emitidas, OC con problemas, gasto del mes |
@@ -267,6 +280,17 @@ interface DuplicadoSc { idSolicitud: number; folio: string; estado: EstadoSc; pr
 // 409 SC_POSIBLE_DUPLICADO → details: { duplicados: DuplicadoSc[] }
 
 interface TransitoProducto { producto: Producto; stockFisico: number; cantidadEnTransito: number; ordenes: { folio: string; cantidad: number; fechaEntregaEsperada: Fecha }[] }
+
+interface AlertaStock {
+  producto: Producto; deficitTotal: number; esQuiebre: boolean; cantidadEnTransito: number; cantidadSugerida: number;
+  bodegas: { idBodega: number; nombreBodega: string; cantidadDisponible: number; cantidadMinima: number; deficit: number; esQuiebre: boolean }[];
+}
+
+interface OrdenFinanzas {          // contrato con Finanzas: snake_case
+  id_oc: number; folio: string; estado: EstadoOc; habilitada_pago: boolean; id_proveedor: number;
+  rut_proveedor: string; razon_social: string; subtotal: number; impuesto: number; monto_total: number;
+  moneda: 'CLP'; fecha_emision: FechaHora | null; fecha_recepcion_real: Fecha | null;
+}
 
 interface PanelResumen { scPendientes: number; ocEmitidas: number; ocConProblemas: number; gastoMesActual: number }
 

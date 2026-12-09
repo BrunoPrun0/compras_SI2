@@ -17,6 +17,7 @@ import { ProductoDto } from '../catalogo/producto.dto';
 import { PaginacionQuery, REGEX_FECHA } from '../common/paginacion.dto';
 import { recortar } from '../common/transformar';
 import { HistorialItemDto } from '../historial/historial.dto';
+import { ProveedorDto } from '../proveedores/proveedor.dto';
 import { ESTADOS_OC, EstadoOc } from './orden.entity';
 
 // ---------- Respuestas (docs/decisiones.md §5.1) ----------
@@ -60,6 +61,11 @@ export class OrdenDetalleDto extends OrdenResumenDto {
   fechaRecepcionReal!: string | null;
   motivoCancelacion!: string | null;
   historial!: HistorialItemDto[];
+}
+
+/** GET /ordenes/:id/documento (HU4.2): el detalle con los datos completos del proveedor. */
+export class OrdenDocumentoDto extends OrdenDetalleDto {
+  declare proveedor: ProveedorDto;
 }
 
 export class OrdenPaginadoDto {

@@ -18,6 +18,7 @@ import {
   CrearOrdenDto,
   ListarOrdenesQuery,
   OrdenDetalleDto,
+  OrdenDocumentoDto,
   OrdenPaginadoDto,
   OrdenResumenDto,
   ResolverOrdenDto,
@@ -43,6 +44,14 @@ export class OrdenesController {
   @ApiOkResponse({ type: OrdenDetalleDto })
   detalle(@Param('id', ParseIntPipe) id: number): Promise<OrdenDetalleDto> {
     return this.service.detalle(id);
+  }
+
+  @Get(':id/documento')
+  @Roles('COMPRADOR', 'ADMIN')
+  @ApiOperation({ summary: 'Datos del documento imprimible (HU4.2): detalle + proveedor completo' })
+  @ApiOkResponse({ type: OrdenDocumentoDto })
+  documento(@Param('id', ParseIntPipe) id: number): Promise<OrdenDocumentoDto> {
+    return this.service.documento(id);
   }
 
   @Post()

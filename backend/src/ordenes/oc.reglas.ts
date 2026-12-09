@@ -101,14 +101,29 @@ export interface DatosEmision {
   fechaEntregaEsperada: string | null;
   /** Hoy en Chile, "AAAA-MM-DD" */
   hoy: string;
+  /** Productos de la OC que Inventario dio de baja (o que ya no existen en su catálogo) */
+  productosInactivos: { idProducto: number; nombre: string }[];
 }
 
-/** V9: proveedor ACTIVO, ≥ 1 línea y fecha comprometida ≥ fecha de emisión (hoy). */
+/**
+ * V9: proveedor ACTIVO, ≥ 1 línea, productos activos y fecha comprometida ≥ fecha de emisión (hoy).
+ * Productos activos: Inventario rechaza (404) la recepción de un producto inactivo, así que una OC
+ * emitida con uno no se podría recibir (acuerdo con Inventario, 06/12/2026).
+ */
 export function revisarEmision(d: DatosEmision): void {
   if (d.estadoProveedor !== 'ACTIVO') {
     throw new ErrorDominio(
       'OC_PROVEEDOR_INACTIVO',
       `${d.razonSocial} está inactivo. Cambia el proveedor o reactívalo antes de emitir`,
+    );
+  }
+  if (d.productosInactivos.length) {
+    throw new ErrorDominio(
+      'OC_INCOMPLETA',
+      `La orden no se puede emitir: Inventario dio de baja ${d.productosInactivos
+        .map((p) => p.nombre)
+        .join(', ')}. Quita esas líneas de la orden`,
+      { productosInactivos: d.productosInactivos.map((p) => p.idProducto) },
     );
   }
   const faltantes: string[] = [];

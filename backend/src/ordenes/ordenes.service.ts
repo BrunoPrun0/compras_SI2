@@ -36,6 +36,7 @@ import {
   CrearOrdenDto,
   ListarOrdenesQuery,
   OrdenDetalleDto,
+  OrdenDocumentoDto,
   OrdenResumenDto,
   ProveedorRefDto,
   ResolverOrdenDto,
@@ -107,6 +108,26 @@ export class OrdenesService {
     const oc = await this.ds.getRepository(OrdenCompra).findOneBy({ idOc: id });
     if (!oc) throw noEncontrado('Orden de compra', id);
     return this.armarDetalle(this.ds.manager, oc);
+  }
+
+  /** Datos del documento imprimible de la OC (HU4.2): detalle + proveedor completo. */
+  async documento(id: number): Promise<OrdenDocumentoDto> {
+    const detalle = await this.detalle(id);
+    const p = await this.ds
+      .getRepository(Proveedor)
+      .findOneByOrFail({ idProveedor: detalle.proveedor.idProveedor });
+    return {
+      ...detalle,
+      proveedor: {
+        idProveedor: p.idProveedor,
+        rutNit: p.rutNit,
+        razonSocial: p.razonSocial,
+        email: p.email,
+        telefono: p.telefono,
+        direccion: p.direccion,
+        estado: p.estado,
+      },
+    };
   }
 
   // ---------- Comandos ----------
@@ -190,12 +211,23 @@ export class OrdenesService {
 
         const proveedor = await m.findOneByOrFail(Proveedor, { idProveedor: oc.idProveedor });
         const lineas = await m.findBy(OrdenDetalle, { idOc: id });
+        const productos = await this.productos.porIds(
+          lineas.map((l) => l.idProducto),
+          m,
+        );
+        const productosInactivos = [...new Set(lineas.map((l) => l.idProducto))]
+          .filter((idProducto) => !productos.get(idProducto)?.activo)
+          .map((idProducto) => ({
+            idProducto,
+            nombre: productos.get(idProducto)?.nombre ?? `Producto ${idProducto}`,
+          }));
         revisarEmision({
           razonSocial: proveedor.razonSocial,
           estadoProveedor: proveedor.estado,
           cantidadLineas: lineas.length,
           fechaEntregaEsperada: oc.fechaEntregaEsperada,
           hoy: fechaLocal(),
+          productosInactivos,
         });
 
         await this.cambiarEstado(m, oc, regla.hacia, usuario, {
@@ -237,6 +269,17 @@ export class OrdenesService {
           `La orden ya tiene ${cantidad} recepción(es) en Logística y no se puede cancelar. ` +
             'Cuando se sincronice quedará CON_PROBLEMAS y podrás resolverla',
           { accion: 'cancelar', estadoActual: oc.estado, recepciones: cantidad },
+        );
+      }
+      // Inventario registra el ingreso ANTES de que Logística guarde el acta: puede haber stock
+      // ingresado contra la OC sin acta todavía (o con el acta perdida). Tampoco se cancela.
+      const ingresos = await this.ingresosInventario(m, id);
+      if (ingresos > 0) {
+        throw new ErrorDominio(
+          'TRANSICION_INVALIDA',
+          `Inventario ya registró ${ingresos} ingreso(s) de stock contra esta orden y no se puede ` +
+            'cancelar. Coordina con Logística el acta de recepción correspondiente',
+          { accion: 'cancelar', estadoActual: oc.estado, ingresosInventario: ingresos },
         );
       }
       await this.cambiarEstado(m, oc, regla.hacia, usuario, {
@@ -305,6 +348,15 @@ export class OrdenesService {
       [id],
     );
     return { cantidad: fila.cantidad, ultimoDia: fila.ultimo_dia };
+  }
+
+  /** Ingresos de stock que Inventario registró contra la OC (inventario.inv_recepciones_compra). */
+  private async ingresosInventario(m: EntityManager, id: number): Promise<number> {
+    const [fila]: { cantidad: number }[] = await m.query(
+      `SELECT count(*)::int AS cantidad FROM inventario.inv_recepciones_compra WHERE id_oc = $1`,
+      [id],
+    );
+    return fila.cantidad;
   }
 
   private validar(oc: OrdenCompra, accion: AccionOc, usuario: UsuarioAutenticado) {
