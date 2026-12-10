@@ -11,7 +11,7 @@ Compras es dueño de: **proveedores, solicitudes de compra (SC) y órdenes de co
 |---|---|---|
 | `compras_proveedor` | Compras | CRUD + activar/desactivar |
 | `inv_producto` + `inv_temas` (catálogo) | Inventario | **Solo lectura**. Todos los productos son sets inventariables |
-| `rrhh.empleado`, `rrhh.empleado_rol`, `rrhh.rol`, `rrhh.usuario` | RRHH | **Solo lectura** (empleados, roles y, más adelante, login) |
+| `rrhh.empleado`, `rrhh.empleado_rol`, `rrhh.rol`, `rrhh.usuario` | RRHH | **Solo lectura** (empleados, roles y estado de la cuenta para validar la sesión) |
 | `log_recepcion` + `log_recepcion_detalle` | Logística | **Solo lectura**: de ahí sale la recepción de cada OC (verificación contra guía y OC) |
 | `inv_stock_bodega` | Inventario | **Solo lectura**: stock físico. Compras no toca stock |
 | `v_kpi_stock_bajo_bodega` (vista) | Inventario | **Solo lectura**: alerta de stock bajo mínimo en el panel (ver abajo) |
@@ -173,7 +173,12 @@ El analista de Power BI no usa la aplicación: se conecta a las vistas de solo l
 ## 5. Contrato de la API REST
 
 Base: `/api`. JSON. Dos modos (`AUTH_MODE`):
-- `jwt` (entrega): `POST /auth/login` con email y contraseña de `rrhh.usuario` (bcrypt) devuelve un token HS256 que solo trae `sub = idEmpleado` y dura `JWT_EXPIRES_IN` (8 h por defecto). Se manda en `Authorization: Bearer <token>`. En cada petición se vuelven a leer de RRHH el estado y los roles del empleado, así que un cambio en RRHH se aplica de inmediato. Exige `FUENTE_EMPLEADOS=rrhh`. Compras solo lee `rrhh.usuario` (no actualiza `ultimo_login` ni `intentos_fallidos`).
+- `jwt` (entrega): **Compras no tiene login propio; se usa el JWT de RRHH** (acordado con RRHH el 10/12).
+  - El portal de RRHH (`http://localhost:8081/`) abre el frontend con el token en el fragmento: `http://localhost:<puerto>/#token=<JWT>`. El frontend lo guarda, lo quita de la URL con `history.replaceState`, lo valida con `GET /auth/me` y lo manda en `Authorization: Bearer`.
+  - El backend verifica la firma HS256 con el mismo `JWT_SECRET` de RRHH (secreto compartido, entregado por canal privado) y la expiración (8 h, sin renovación). Exige que `sub` y `employeeId` sean el mismo entero positivo y que `source = "db"`.
+  - **Los roles del payload se ignoran.** En cada petición se leen de RRHH los roles vigentes, que el empleado esté activo (`rrhh.empleado`) y que su cuenta esté activa (`rrhh.usuario`). Un cambio en RRHH se aplica de inmediato.
+  - Sin token, o con el token vencido o inválido: el frontend muestra un enlace al portal de RRHH, que no admite URL de retorno, así que el usuario vuelve a elegir Compras.
+  - Exige `FUENTE_EMPLEADOS=rrhh`. Compras solo lee RRHH.
 - `dev`: el usuario actual va en el header `X-Empleado-Id: <idEmpleado>`.
 
 En ambos, los roles salen de §4. Sin credencial válida, con un token expirado o con un empleado inexistente o inactivo → 401 `NO_AUTENTICADO`.
@@ -183,9 +188,7 @@ Fechas en ISO 8601. Montos como número (CLP, sin decimales en pantalla).
 
 | Método y ruta | Roles | Descripción |
 |---|---|---|
-| `POST /auth/login` | público | `{usuario, password}` → `{token, usuario: {idEmpleado, nombre, roles[]}}` |
-| `GET /auth/config` | público | `{modo: 'dev' \| 'jwt'}`: el frontend decide si muestra login o selector |
-| `POST /auth/login` | público | `{usuario (email), password}` → `{token, usuario}`. 401 con el mismo mensaje si el email no existe o la clave no coincide |
+| `GET /auth/config` | público | `{modo: 'dev' \| 'jwt'}`: el frontend decide si muestra el selector (dev) o usa el token del portal de RRHH (jwt) |
 | `GET /auth/me` | autenticado | Usuario actual y roles |
 | `GET /catalogo/productos?q=&soloActivos=true&page=&pageSize=` | autenticado | Catálogo (lectura de `inv_producto`) → `Paginado<Producto>`; `q` busca en nombre, SKU y colección |
 | `GET /empleados?q=` | autenticado (en Sprint 2, público) | Lectura de `rrhh_empleado` para el selector de usuario y los filtros por solicitante → `EmpleadoRef[]` (máx. 50) |

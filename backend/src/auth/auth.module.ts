@@ -6,7 +6,6 @@ import { DataSource } from 'typeorm';
 import type { Entorno } from '../common/config';
 import { AuthController } from './auth.controller';
 import { AuthGuard } from './auth.guard';
-import { AuthService } from './auth.service';
 import { EmpleadosController } from './empleados.controller';
 import {
   EmpleadosPruebaRepository,
@@ -21,12 +20,9 @@ import { VerificacionEmpleados } from './verificacion-empleados';
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService<Entorno, true>) => ({
-        // En AUTH_MODE=dev no se firma ni verifica nada; validarEntorno exige el secreto en jwt.
+        // Compras no firma tokens: solo verifica los del portal de RRHH (HS256, secreto
+        // compartido). En AUTH_MODE=dev no se verifica nada; validarEntorno exige el secreto en jwt.
         secret: config.get('JWT_SECRET', { infer: true }) || 'auth-mode-dev-sin-tokens',
-        signOptions: {
-          expiresIn: config.get('JWT_EXPIRES_IN', { infer: true }) as `${number}${'s' | 'm' | 'h' | 'd'}`,
-          algorithm: 'HS256',
-        },
         verifyOptions: { algorithms: ['HS256'] },
       }),
     }),
@@ -45,7 +41,6 @@ import { VerificacionEmpleados } from './verificacion-empleados';
       },
     },
     VerificacionEmpleados,
-    AuthService,
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
   exports: [EmpleadosRepository],

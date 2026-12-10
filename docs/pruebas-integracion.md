@@ -12,13 +12,13 @@ Compras se integra de dos formas, y las dos se pueden probar desde nuestro lado 
 
 | Módulo | Dirección | Mecanismo | Qué probamos nosotros |
 |---|---|---|---|
-| **RRHH** | RRHH → Compras | Lectura de `rrhh.empleado`, `rrhh.empleado_rol`, `rrhh.rol` y `rrhh.usuario` | Login, traducción de roles y rechazo de credenciales |
+| **RRHH** | RRHH → Compras | JWT del portal de RRHH (HS256, secreto compartido) y lectura de `rrhh.empleado`, `rrhh.empleado_rol`, `rrhh.rol` y `rrhh.usuario` | Aceptación del token de RRHH, roles vigentes leídos de la BD y rechazo de tokens inválidos |
 | **Inventario** | Inventario → Compras | Lectura de `inventario.inv_producto`, `inventario.v_kpi_stock_bajo_bodega` e `inventario.inv_recepciones_compra` | Catálogo, alerta de stock bajo mínimo y bloqueo de cancelación |
 | **Logística** | Compras ↔ Logística | Logística lee nuestras vistas `compras.v_oc_recepcion*`; Compras lee `logistica.log_recepcion*` | Contenido de las vistas, sincronización a pedido y permisos |
 | **Finanzas** | Compras → Finanzas | REST: Finanzas llama a `GET /api/integracion/finanzas/ordenes` con `X-Api-Key` | Autenticación por clave, contenido y reglas del contrato |
 
 Las pruebas se hacen en tres niveles:
-1. **Pruebas unitarias** (Jest, 217 casos): las reglas de cada integración, sin BD. Ver §4.
+1. **Pruebas unitarias** (Jest, 221 casos): las reglas de cada integración, sin BD. Ver §4.
 2. **Prueba de humo automatizada** (`backend/scripts/smoke-integracion.mjs`): llama a la API real contra la BD compartida. **No modifica datos.** Solo lee y comprueba rechazos; la única llamada que puede escribir es la sincronización con Logística, que hace lo mismo que el timer de cada 5 minutos. Ver §2 y §3.
 3. **Pruebas extremo a extremo con los otros módulos**, en el ensayo conjunto (§5).
 
@@ -30,43 +30,48 @@ Los contratos de cada integración están en `docs/decisiones.md` §1 y §5 y en
 
 Requisitos:
 - El backend levantado con `AUTH_MODE=jwt`, `FUENTE_EMPLEADOS=rrhh` y `API_KEY_FINANZAS` configurada.
-- Un usuario de RRHH con rol de comprador.
+- El `JWT_SECRET` del backend igual al del portal de RRHH.
+- El token de un usuario con rol de comprador. Se obtiene iniciando sesión en el portal de RRHH y entrando a Compras: es lo que aparece en la URL como `#token=...` antes de que el frontend lo borre. También queda en `localStorage`, clave `compras.token`.
 
 Desde `backend/`:
 
 ```bash
 SMOKE_URL=http://localhost:3000/api \
-SMOKE_EMAIL=<email de un ANALISTA o JEFE de Compras> SMOKE_PASSWORD=<su contraseña> \
+SMOKE_TOKEN=<token del portal de RRHH de un ANALISTA o JEFE de Compras> \
 SMOKE_API_KEY=<API_KEY_FINANZAS del .env> \
-SMOKE_ADMIN_EMAIL=<email de un ADMIN> SMOKE_ADMIN_PASSWORD=<su contraseña> \
+SMOKE_ADMIN_TOKEN=<token de un ADMIN> \
 SMOKE_OC_RECIBIDA=14 \
 npm run smoke:integracion
 ```
 
-- `SMOKE_ADMIN_*` y `SMOKE_OC_RECIBIDA` son opcionales: sin ellas, esos casos aparecen como OMITIDO.
+- `SMOKE_ADMIN_TOKEN` y `SMOKE_OC_RECIBIDA` son opcionales: sin ellas, esos casos aparecen como OMITIDO.
 - `SMOKE_OC_RECIBIDA` debe ser una OC `EMITIDA` con alguna recepción de Logística o de Inventario. La prueba intenta cancelarla y espera el rechazo, así que no cambia nada.
-- Las contraseñas y la clave se pasan por la terminal. **No se escriben en ningún archivo.**
+- Los tokens y la clave se pasan por la terminal. **No se escriben en ningún archivo.**
 - El script sale con código 1 si algún caso falla.
 
 ---
 
-## 3. Casos y resultados (09/12/2026)
+## 3. Casos y resultados (10/12/2026)
 
 Condiciones de la ejecución:
 - Backend local en `AUTH_MODE=jwt`, `FUENTE_EMPLEADOS=rrhh` y sincronización automática apagada, para controlar cuándo se sincroniza.
 - Usuario comprador: Adrián Elgueta (id 31, `ANALISTA_COMPRAS`).
-- **ADMIN simulado:** RRHH todavía no tiene un usuario Administrador que pueda iniciar sesión (Tomás Navarro, id 10, no tiene fila en `rrhh.usuario`). Para el caso LOG-3 se le sumó el rol Administrador a Diego Parga (id 36) con `RRHH_ROLES_PRUEBA=36:Administrador`, solo en esa ejecución.
+- Usuario ADMIN: Tomás Navarro (id 10, rol Administrador en RRHH), sin roles inyectados.
+- Tokens: el 10/12 se acordó con RRHH usar su JWT, y Compras dejó de tener login propio. Como el portal de RRHH no estaba levantado, los tokens se firmaron localmente con el secreto de demostración de RRHH y **exactamente el formato que especificó RRHH**: HS256; `sub` = `employeeId`; `username`, `role` y `roles`; `source: "db"`; `exp` de 8 h. La prueba con el portal real queda en E2E-0 (§5).
+- Historial: la primera versión (09/12, con login propio) también dio 14 de 14.
 
 ### RRHH
 
 | ID | Caso | Esperado | Resultado |
 |---|---|---|---|
 | RRHH-1 | `GET /auth/config` | `{modo: "jwt"}` | ✅ `modo = jwt` |
-| RRHH-2 | Login con email y contraseña de `rrhh.usuario` | 200, token y roles traducidos con `ROLES_DESDE_RRHH` | ✅ Adrián Elgueta (31): `SOLICITANTE, COMPRADOR` (`ANALISTA_COMPRAS` → COMPRADOR) |
-| RRHH-3 | Contraseña incorrecta, y email inexistente | 401 con el **mismo** mensaje en los dos casos (no revela qué emails existen) | ✅ 401 "Email o contraseña incorrectos" en ambos |
-| RRHH-4 | `GET /auth/me` con token; sin token; solo con `X-Empleado-Id` | 200 con el mismo usuario; 401; 401 | ✅ 200 / 401 / 401 |
+| RRHH-2 | `GET /auth/me` con el token de RRHH | 200 con los roles **vigentes en RRHH** traducidos con `ROLES_DESDE_RRHH`, no los del payload | ✅ Adrián Elgueta (31): `SOLICITANTE, COMPRADOR` (`ANALISTA_COMPRAS` → COMPRADOR), aunque el payload traía otro rol |
+| RRHH-3 | Token con la firma alterada | 401 | ✅ 401 "Sesión inválida. Vuelve a iniciar sesión en el portal de RRHH" |
+| RRHH-4 | Sin token; solo con `X-Empleado-Id`; `POST /auth/login` | 401; 401; 404 (no hay login propio) | ✅ 401 / 401 / 404 |
 
-Comprobación adicional: el mismo login se probó con los cinco integrantes del equipo, ids 31–34 y 36. Cada uno recibe los roles de su cargo en RRHH:
+Comprobaciones adicionales:
+- Un token con `source: "mock"` y otro con `sub` distinto de `employeeId` → 401.
+- Con login propio (09/12) se probó a los cinco integrantes, ids 31–34 y 36. El cálculo de roles no cambió con el token de RRHH. Cada uno recibe los roles de su cargo en RRHH:
 - JEFE_COMPRAS → GESTOR_SC + COMPRADOR
 - ANALISTA_COMPRAS → COMPRADOR
 - ASISTENTE_COMPRAS → solo SOLICITANTE
@@ -87,7 +92,7 @@ Comprobación en la BD: las FK de `compras_sc_detalle` y `compras_detalle` hacia
 |---|---|---|---|
 | LOG-1 | `compras.v_oc_recepcion` | Solo OC EMITIDA o CON_PROBLEMAS, con folio, proveedor y fechas | ✅ 6 OC (3, 4, 6, 8, 11 y 14). Ninguna de las 110 OC históricas aparece |
 | LOG-2 | `compras.v_oc_recepcion_detalle` | Una fila por producto; sin recepciones, `pendiente = esperada` | ✅ 12 filas, todas con `recibida = 0` y `pendiente = esperada` |
-| LOG-3 | `POST /integracion/recepciones/sincronizar` como ADMIN | 200 con el resumen `{revisadas, cambios, errores}` | ✅ `{"revisadas":0,"cambios":[],"errores":[]}` (no había actas, ver nota) |
+| LOG-3 | `POST /integracion/recepciones/sincronizar` como ADMIN (Tomás Navarro) | 200 con el resumen `{revisadas, cambios, errores}` | ✅ `{"revisadas":0,"cambios":[],"errores":[]}` (no había actas, ver nota) |
 | LOG-4 | Cancelar una OC con recepciones | 409 | ✅ Cubierto por INV-3: la misma regla revisa `log_recepcion` e `inv_recepciones_compra` |
 | LOG-5 | Sincronizar con un usuario sin ADMIN | 403 `SIN_PERMISO` | ✅ 403 |
 
@@ -115,12 +120,11 @@ Comprobación en la BD: las FK de `logistica.log_recepcion` hacia `compras.compr
 
 ## 4. Pruebas unitarias que respaldan las integraciones
 
-Se ejecutan con `npm test` en `backend/`. Al 09/12 son 217 casos, todos OK.
+Se ejecutan con `npm test` en `backend/`. Al 10/12 son 221 casos, todos OK.
 
 | Integración | Archivo | Qué cubre |
 |---|---|---|
-| RRHH | `auth/auth.guard.spec.ts` | Modo jwt: token válido, firmado con otro secreto, expirado, mal formado y de un empleado desactivado. Modo dev. `@SoloServicio` con API key |
-| RRHH | `auth/auth.service.spec.ts` | Login correcto, contraseña incorrecta, email inexistente, empleado inactivo y rechazo en modo dev |
+| RRHH | `auth/auth.guard.spec.ts` | Token de RRHH: válido (roles del payload ignorados), `sub` como texto, `source` distinto de `db`, `employeeId` distinto, sin `exp`, otro secreto, expirado, mal formado, empleado desactivado y cuenta bloqueada. Modo dev. `@SoloServicio` con API key |
 | RRHH | `auth/roles.spec.ts`, `auth/empleados.repository.spec.ts` | Traducción de los roles de RRHH a roles internos y fuente de empleados |
 | Logística | `integracion/logistica/recepcion.reglas.spec.ts` | Evaluación acumulada de las entregas: conforme, faltantes, excesos, dañadas, no pedidos y entregas parciales |
 | Logística e Inventario | `ordenes/oc.maquina.spec.ts`, `ordenes/oc.reglas.spec.ts` | Transiciones de la OC (EMITIDA → COMPLETADA / CON_PROBLEMAS) y V9 (productos activos al emitir) |
@@ -134,6 +138,7 @@ Para estas pruebas se necesita que los otros módulos estén levantados. Se hace
 
 | ID | Pasos | Esperado | Resultado |
 |---|---|---|---|
+| E2E-0 | Iniciar sesión en el portal de RRHH (`http://localhost:8081/`) y elegir Compras | Compras abre con el usuario y sus roles, sin pedir login; el `#token=` desaparece de la URL. Con el token vencido o borrado, aparece el enlace "Ir al portal de RRHH" | ☐ |
 | E2E-1 | Compras emite una OC con 2 productos (p. ej. 3 de A y 4 de B). Logística registra una entrega parcial con daño (2 de A, 4 de B, 1 de B dañada). Un ADMIN sincroniza o se esperan 5 minutos | La OC pasa a **CON_PROBLEMAS**; el historial dice "faltan 1 × A, 1 × B; dañadas 1 × B"; la vista muestra pendiente 1 y 1 | ☐ |
 | E2E-2 | Logística registra el complemento (1 de A, 1 de B); su pantalla debe proponer 1 y 1. Se sincroniza | La OC pasa a **COMPLETADA**; `fecha_recepcion_real` es hoy; la OC desaparece de las vistas | ☐ |
 | E2E-3 | Inventario muestra el ingreso de las unidades aptas de E2E-1 y E2E-2 | El stock aumenta solo en las unidades aptas | ☐ |
@@ -146,7 +151,7 @@ Para estas pruebas se necesita que los otros módulos estén levantados. Se hace
 
 ## 6. Observaciones
 
-1. **ADMIN real:** RRHH debe crear el usuario de Tomás Navarro (id 10) o asignar el rol Administrador a un integrante. Mientras tanto, el ADMIN solo se puede simular con `RRHH_ROLES_PRUEBA`.
+1. **ADMIN real:** resuelto el 09/12. RRHH creó el usuario de Tomás Navarro (id 10), que inicia sesión con el rol ADMIN.
 2. **Actas de Logística:** `logistica.log_recepcion` está vacía. Sin actas no hay evidencia real del paso EMITIDA → COMPLETADA o CON_PROBLEMAS. Se cubre en el ensayo con E2E-1 y E2E-2.
 3. **Historial del seed de Sprint 2:** las recepciones de las OC 1, 2, 3 y 7 aparecen registradas por Abraham Sepúlveda (34). En el seed original las había registrado el empleado de prueba 304 (Logística), que se remapeó a 34 junto con el resto. Es un dato de prueba sin efecto en los KPIs. No se corrige a mano, porque la regla es no editar filas de `compras_*` fuera de scripts.
 4. **`GET /empleados` es público:** responde sin iniciar sesión, también en modo jwt. Se necesitaba así para el selector del modo dev. Expone nombres e ids de los empleados de RRHH, y el contrato (`decisiones.md` §5) dice "autenticado". Corregirlo es pedir sesión cuando `AUTH_MODE=jwt`.

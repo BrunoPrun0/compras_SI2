@@ -24,7 +24,7 @@ export function aErrorApi(e: unknown): ErrorApi {
 
 // Identidad del usuario en cada petición, según AUTH_MODE del backend (GET /auth/config):
 // - dev: el empleado elegido en el selector viaja en el header X-Empleado-Id.
-// - jwt: el token de POST /auth/login viaja en Authorization: Bearer.
+// - jwt: el token del portal de RRHH (llega en la URL como #token=...) viaja en Authorization: Bearer.
 let idEmpleadoActual: number | null = null;
 let tokenActual: string | null = null;
 let alExpirarSesion: (() => void) | null = null;

@@ -3,12 +3,6 @@ import { patronContiene } from '../common/busqueda';
 import type { FuenteEmpleados, RolesInyectados } from '../common/config';
 import type { EmpleadoRef, EmpleadoSesion } from './roles';
 
-export interface Credencial {
-  idEmpleado: number;
-  /** bcrypt, escrito por RRHH en rrhh.usuario.password_hash */
-  passwordHash: string;
-}
-
 /** Fila común que devuelven las dos fuentes. */
 interface FilaEmpleado {
   id_empleado: number;
@@ -56,10 +50,11 @@ export abstract class EmpleadosRepository {
   }
 
   /**
-   * Credencial para iniciar sesión: empleado activo con usuario activo en RRHH, por su email.
-   * null si no existe o alguno de los dos está inactivo (la fuente `prueba` no tiene usuarios).
+   * AUTH_MODE=jwt: la cuenta del empleado en RRHH (`rrhh.usuario`) sigue activa. Junto con
+   * paraSesion (empleado activo) se revisa en cada petición: si RRHH bloquea la cuenta, el
+   * token deja de servir aunque no haya expirado. La fuente `prueba` no tiene cuentas.
    */
-  abstract credencial(email: string): Promise<Credencial | null>;
+  abstract cuentaActiva(idEmpleado: number): Promise<boolean>;
 
   protected abstract leerPorIds(ids: number[]): Promise<FilaEmpleado[]>;
   protected abstract leerActivo(id: number): Promise<FilaEmpleado | null>;
@@ -99,8 +94,8 @@ export class EmpleadosPruebaRepository extends EmpleadosRepository {
     return Promise.resolve([]);
   }
 
-  credencial(): Promise<Credencial | null> {
-    return Promise.resolve(null);
+  cuentaActiva(): Promise<boolean> {
+    return Promise.resolve(true);
   }
 }
 
@@ -142,15 +137,13 @@ export class EmpleadosRrhhRepository extends EmpleadosRepository {
     return fila ?? null;
   }
 
-  async credencial(email: string): Promise<Credencial | null> {
-    const [fila]: { id_empleado: number; password_hash: string }[] = await this.ds.query(
-      `SELECT e.id_empleado, u.password_hash
-       FROM rrhh.empleado e JOIN rrhh.usuario u ON u.id_empleado = e.id_empleado
-       WHERE lower(e.email::text) = lower($1) AND ${EmpleadosRrhhRepository.ACTIVO}
-         AND lower(u.estado::text) = 'activo'`,
-      [email.trim()],
+  async cuentaActiva(idEmpleado: number): Promise<boolean> {
+    const filas: unknown[] = await this.ds.query(
+      `SELECT 1 FROM rrhh.usuario u
+       WHERE u.id_empleado = $1 AND lower(u.estado::text) = 'activo'`,
+      [idEmpleado],
     );
-    return fila ? { idEmpleado: fila.id_empleado, passwordHash: fila.password_hash } : null;
+    return filas.length > 0;
   }
 
   protected async leerRolesRrhh(id: number): Promise<string[]> {

@@ -28,12 +28,6 @@ export const obtenerUsuarioActual = () => pedir<UsuarioActual>('/auth/me');
 
 export const obtenerConfigAuth = () => pedir<{ modo: ModoAuth }>('/auth/config');
 
-export const iniciarSesion = (usuario: string, password: string) =>
-  pedir<{ token: string; usuario: UsuarioActual }>('/auth/login', {
-    metodo: 'POST',
-    cuerpo: { usuario, password },
-  });
-
 export const listarEmpleados = (q?: string) => pedir<EmpleadoRef[]>('/empleados', { query: { q } });
 
 export const listarProductos = (f: Pagina & { q?: string; soloActivos?: boolean } = {}) =>

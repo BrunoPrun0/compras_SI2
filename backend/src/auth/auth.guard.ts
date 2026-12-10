@@ -25,8 +25,10 @@ const MAX_INT_PG = 2_147_483_647;
  * Guard global: autentica y valida el rol en cada endpoint (RT2, V11).
  * - AUTH_MODE=dev: el usuario viene del header X-Empleado-Id. Sus roles salen de sus roles de
  *   RRHH (más los inyectados en RRHH_ROLES_PRUEBA) traducidos con ROLES_DESDE_RRHH.
- * - AUTH_MODE=jwt: token de POST /auth/login en `Authorization: Bearer`. El token solo trae el
- *   id del empleado: sus roles (y que siga activo) se leen de RRHH en cada petición.
+ * - AUTH_MODE=jwt: token del portal de RRHH en `Authorization: Bearer` (HS256, secreto
+ *   compartido JWT_SECRET). Compras no tiene login propio ni firma tokens. Del token solo se usa
+ *   el id del empleado; los roles del payload se ignoran: en cada petición se leen de RRHH los
+ *   roles vigentes y que el empleado y su cuenta sigan activos.
  * - Endpoints @SoloServicio: otro módulo con su X-Api-Key; no aceptan usuarios.
  */
 @Injectable()
@@ -99,25 +101,51 @@ export class AuthGuard implements CanActivate {
     if (!empleado) {
       throw new ErrorDominio('NO_AUTENTICADO', `El empleado ${id} no existe o no está activo`);
     }
+    if (this.modo === 'jwt' && !(await this.empleados.cuentaActiva(id))) {
+      throw new ErrorDominio('NO_AUTENTICADO', 'Tu cuenta de RRHH no está activa');
+    }
     const { rolesRrhh, ...ref } = empleado;
     return { ...ref, roles: rolesInternos(rolesRrhh) };
   }
 
-  /** AUTH_MODE=jwt: `Authorization: Bearer <token>` firmado por POST /auth/login. */
+  /**
+   * AUTH_MODE=jwt: `Authorization: Bearer <token>` emitido por el portal de RRHH. Contrato de RRHH:
+   * firma HS256 y exp (8 h, sin refresh); `sub` y `employeeId` con el mismo id numérico; solo se
+   * acepta `source: "db"`.
+   */
   private async idDesdeToken(req: Request): Promise<number> {
     const [tipo, token] = (req.header('authorization') ?? '').split(' ');
     if (tipo !== 'Bearer' || !token) {
-      throw new ErrorDominio('NO_AUTENTICADO', 'Inicia sesión para continuar');
+      throw new ErrorDominio('NO_AUTENTICADO', 'Inicia sesión en el portal de RRHH para continuar');
     }
+    let payload: { sub?: unknown; employeeId?: unknown; source?: unknown; exp?: unknown };
     try {
-      const { sub } = await this.jwt.verifyAsync<{ sub: number }>(token);
-      if (Number.isInteger(sub) && sub > 0 && sub <= MAX_INT_PG) return sub;
+      payload = await this.jwt.verifyAsync(token);
     } catch (e) {
       if (e instanceof TokenExpiredError) {
-        throw new ErrorDominio('NO_AUTENTICADO', 'Tu sesión expiró. Vuelve a iniciar sesión');
+        throw new ErrorDominio(
+          'NO_AUTENTICADO',
+          'Tu sesión expiró. Vuelve a iniciar sesión en el portal de RRHH',
+        );
       }
+      throw new ErrorDominio(
+        'NO_AUTENTICADO',
+        'Sesión inválida. Vuelve a iniciar sesión en el portal de RRHH',
+      );
     }
-    throw new ErrorDominio('NO_AUTENTICADO', 'Sesión inválida. Vuelve a iniciar sesión');
+    const id = idEntero(payload.sub);
+    if (
+      id === null ||
+      idEntero(payload.employeeId) !== id ||
+      payload.source !== 'db' ||
+      typeof payload.exp !== 'number'
+    ) {
+      throw new ErrorDominio(
+        'NO_AUTENTICADO',
+        'Sesión inválida. Vuelve a iniciar sesión en el portal de RRHH',
+      );
+    }
+    return id;
   }
 
   /** AUTH_MODE=dev: el id viene en X-Empleado-Id (selector de empleado, sin contraseña). */
@@ -136,4 +164,15 @@ export class AuthGuard implements CanActivate {
     }
     return id;
   }
+}
+
+/** Entero positivo dentro de INT de Postgres, como número o como texto de solo dígitos. */
+function idEntero(valor: unknown): number | null {
+  const n =
+    typeof valor === 'number'
+      ? valor
+      : typeof valor === 'string' && /^\d{1,10}$/.test(valor)
+        ? Number(valor)
+        : NaN;
+  return Number.isInteger(n) && n > 0 && n <= MAX_INT_PG ? n : null;
 }

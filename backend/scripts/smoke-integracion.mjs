@@ -4,19 +4,19 @@
 // que hace lo mismo que el timer de cada 5 minutos.
 //
 // Uso (desde backend/):
-//   SMOKE_EMAIL=... SMOKE_PASSWORD=... SMOKE_API_KEY=... node scripts/smoke-integracion.mjs
+//   SMOKE_TOKEN=... SMOKE_API_KEY=... node scripts/smoke-integracion.mjs
 //
 // Variables:
 //   SMOKE_URL             Base de la API (por defecto http://localhost:3000/api)
-//   SMOKE_EMAIL           Email de un usuario de RRHH con rol de comprador (ANALISTA/JEFE_COMPRAS)
-//   SMOKE_PASSWORD        Su contraseña. No se guarda en ningún archivo.
+//   SMOKE_TOKEN           Token del portal de RRHH de un usuario con rol de comprador
+//                         (ANALISTA/JEFE_COMPRAS): el que llega en la URL como #token=...
 //   SMOKE_API_KEY         La API_KEY_FINANZAS del backend (para los casos de Finanzas)
-//   SMOKE_ADMIN_EMAIL     Opcional: usuario ADMIN para forzar la sincronización con Logística
-//   SMOKE_ADMIN_PASSWORD  Su contraseña
+//   SMOKE_ADMIN_TOKEN     Opcional: token de un ADMIN, para forzar la sincronización con Logística
 //   SMOKE_OC_RECIBIDA     Opcional: id de una OC EMITIDA con recepción de Logística o de
 //                         Inventario; se intenta cancelar y se espera 409 (no cambia nada)
 //
-// Requiere AUTH_MODE=jwt en el backend. Sale con código 1 si algún caso falla.
+// Requiere AUTH_MODE=jwt en el backend. Los tokens no se guardan en ningún archivo.
+// Sale con código 1 si algún caso falla.
 
 const BASE = (process.env.SMOKE_URL ?? 'http://localhost:3000/api').replace(/\/$/, '');
 const env = (n) => (process.env[n] ?? '').trim();
@@ -60,50 +60,51 @@ function exigir(condicion, mensaje) {
   if (!condicion) throw new Error(mensaje);
 }
 
-async function iniciarSesion(email, password) {
-  const r = await llamar('POST', '/auth/login', { cuerpo: { usuario: email, password } });
-  exigir(r.status === 200 && r.datos?.token, `login ${email} → ${r.status} ${JSON.stringify(r.datos)}`);
-  return r.datos;
+/** Sesión a partir de un token del portal de RRHH: GET /auth/me, como hace el frontend al entrar. */
+async function sesionDesdeToken(token) {
+  const r = await llamar('GET', '/auth/me', { token });
+  exigir(r.status === 200 && r.datos?.idEmpleado, `GET /auth/me → ${r.status} ${JSON.stringify(r.datos)}`);
+  return { token, usuario: r.datos };
+}
+
+/** El mismo token con un carácter de la firma cambiado (firma inválida). */
+function alterarFirma(token) {
+  const ultimo = token.at(-1);
+  return token.slice(0, -1) + (ultimo === 'A' ? 'B' : 'A');
 }
 
 // ---------------------------------------------------------------- RRHH
 let sesion = null;
 
-await caso('RRHH-1', 'GET /auth/config informa AUTH_MODE=jwt', async () => {
+await caso('RRHH-1', 'GET /auth/config informa AUTH_MODE=jwt (token del portal de RRHH)', async () => {
   const r = await llamar('GET', '/auth/config');
   exigir(r.status === 200 && r.datos?.modo === 'jwt', `esperaba modo jwt, llegó ${JSON.stringify(r.datos)}`);
   return 'modo = jwt';
 });
 
-if (env('SMOKE_EMAIL') && env('SMOKE_PASSWORD')) {
-  await caso('RRHH-2', 'Login con usuario de rrhh.usuario devuelve token y roles traducidos', async () => {
-    sesion = await iniciarSesion(env('SMOKE_EMAIL'), env('SMOKE_PASSWORD'));
+if (env('SMOKE_TOKEN')) {
+  await caso('RRHH-2', 'Token del portal de RRHH aceptado: GET /auth/me con roles vigentes en RRHH', async () => {
+    sesion = await sesionDesdeToken(env('SMOKE_TOKEN'));
     exigir(sesion.usuario.roles.includes('SOLICITANTE'), 'todo empleado debe ser SOLICITANTE');
     return `${sesion.usuario.nombre} (id ${sesion.usuario.idEmpleado}): ${sesion.usuario.roles.join(', ')}`;
   });
 
-  await caso('RRHH-3', 'Contraseña incorrecta → 401 sin revelar si el email existe', async () => {
-    const mala = await llamar('POST', '/auth/login', {
-      cuerpo: { usuario: env('SMOKE_EMAIL'), password: 'clave-incorrecta-smoke' },
-    });
-    const inexistente = await llamar('POST', '/auth/login', {
-      cuerpo: { usuario: 'no-existe-smoke@lesgo.cl', password: 'x' },
-    });
-    exigir(mala.status === 401 && inexistente.status === 401, `${mala.status} / ${inexistente.status}`);
-    exigir(mala.datos?.message === inexistente.datos?.message, 'los mensajes difieren');
-    return `401 y mismo mensaje: "${mala.datos?.message}"`;
+  await caso('RRHH-3', 'Token con la firma alterada → 401', async () => {
+    const r = await llamar('GET', '/auth/me', { token: alterarFirma(env('SMOKE_TOKEN')) });
+    exigir(r.status === 401, `esperaba 401, llegó ${r.status}`);
+    return `401: "${r.datos?.message}"`;
   });
 
-  await caso('RRHH-4', 'GET /auth/me con token = mismo usuario; sin token o con X-Empleado-Id → 401', async () => {
-    const yo = await llamar('GET', '/auth/me', { token: sesion?.token });
-    exigir(yo.status === 200 && yo.datos.idEmpleado === sesion.usuario.idEmpleado, `me → ${yo.status}`);
+  await caso('RRHH-4', 'Sin token o solo con X-Empleado-Id → 401; Compras no tiene login propio', async () => {
     const sin = await llamar('GET', '/auth/me');
-    const r = await fetch(`${BASE}/auth/me`, { headers: { 'X-Empleado-Id': String(sesion.usuario.idEmpleado) } });
+    const r = await fetch(`${BASE}/auth/me`, { headers: { 'X-Empleado-Id': String(sesion?.usuario.idEmpleado ?? 1) } });
+    const login = await llamar('POST', '/auth/login', { cuerpo: { usuario: 'x', password: 'x' } });
     exigir(sin.status === 401 && r.status === 401, `sin token ${sin.status}, header ${r.status}`);
-    return 'con token 200; sin token 401; X-Empleado-Id 401';
+    exigir(login.status === 404, `POST /auth/login debería no existir (404), llegó ${login.status}`);
+    return 'sin token 401; X-Empleado-Id 401; POST /auth/login 404';
   });
 } else {
-  for (const id of ['RRHH-2', 'RRHH-3', 'RRHH-4']) omitir(id, 'Login con RRHH', 'faltan SMOKE_EMAIL / SMOKE_PASSWORD');
+  for (const id of ['RRHH-2', 'RRHH-3', 'RRHH-4']) omitir(id, 'Token del portal de RRHH', 'falta SMOKE_TOKEN');
 }
 
 // ---------------------------------------------------------------- Inventario
@@ -148,16 +149,16 @@ if (sesion && env('SMOKE_OC_RECIBIDA')) {
 }
 
 // ---------------------------------------------------------------- Logística
-if (env('SMOKE_ADMIN_EMAIL') && env('SMOKE_ADMIN_PASSWORD')) {
+if (env('SMOKE_ADMIN_TOKEN')) {
   await caso('LOG-3', 'Sincronización con Logística a pedido (ADMIN)', async () => {
-    const admin = await iniciarSesion(env('SMOKE_ADMIN_EMAIL'), env('SMOKE_ADMIN_PASSWORD'));
+    const admin = await sesionDesdeToken(env('SMOKE_ADMIN_TOKEN'));
     exigir(admin.usuario.roles.includes('ADMIN'), `${admin.usuario.nombre} no es ADMIN`);
     const r = await llamar('POST', '/integracion/recepciones/sincronizar', { token: admin.token, cuerpo: {} });
     exigir(r.status === 200 || r.status === 201, `status ${r.status} ${JSON.stringify(r.datos)}`);
     return JSON.stringify(r.datos);
   });
 } else {
-  omitir('LOG-3', 'Sincronización con Logística', 'sin SMOKE_ADMIN_EMAIL / SMOKE_ADMIN_PASSWORD');
+  omitir('LOG-3', 'Sincronización con Logística', 'sin SMOKE_ADMIN_TOKEN');
 }
 
 if (sesion) {

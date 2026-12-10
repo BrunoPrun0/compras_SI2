@@ -20,6 +20,8 @@ interface Escenario {
   rolesRrhh?: string[];
   /** Valor del header Authorization (AUTH_MODE=jwt) */
   autorizacion?: string;
+  /** rrhh.usuario.estado = 'activo' (AUTH_MODE=jwt) */
+  cuenta?: boolean;
 }
 
 function preparar({
@@ -29,6 +31,7 @@ function preparar({
   modo = 'dev',
   rolesRrhh = [],
   autorizacion,
+  cuenta = true,
 }: Escenario) {
   const metadatos: Record<string, unknown> = { [CLAVE_PUBLICO]: publico, [CLAVE_ROLES]: roles };
   const reflector = {
@@ -37,7 +40,8 @@ function preparar({
   const porId = jest.fn((id: number) =>
     Promise.resolve(id === CARLOS.idEmpleado ? { ...CARLOS, rolesRrhh } : null),
   );
-  const empleados = { paraSesion: porId } as unknown as EmpleadosRepository;
+  const cuentaActiva = jest.fn(() => Promise.resolve(cuenta));
+  const empleados = { paraSesion: porId, cuentaActiva } as unknown as EmpleadosRepository;
   const config = { get: () => modo } as unknown as ConfigService<Entorno, true>;
 
   const req: { header: (n: string) => string | undefined; usuario?: UsuarioAutenticado } = {
@@ -132,23 +136,58 @@ describe('AuthGuard (AUTH_MODE=dev)', () => {
     jest.spyOn(guard['logger'], 'warn').mockImplementation(() => undefined);
     expect(await codigoError(guard.canActivate(ctx))).toBe('SIN_PERMISO');
   });
-
 });
 
-describe('AuthGuard (AUTH_MODE=jwt)', () => {
+describe('AuthGuard (AUTH_MODE=jwt, token del portal de RRHH)', () => {
   const ROLES: Rol[] = ['SOLICITANTE'];
-
-  it('token válido → autentica y relee los roles desde RRHH', async () => {
-    const token = await jwt.signAsync({ sub: 301 });
-    const { guard, ctx, req, porId } = preparar({
+  // Payload como lo emite RRHH: sub y employeeId con el id, roles propios (se ignoran), source db
+  const payloadRrhh = (extra: Record<string, unknown> = {}) => ({
+    sub: 301,
+    employeeId: 301,
+    username: 'carlos.gomez',
+    role: 'Administrador',
+    roles: ['Administrador'],
+    source: 'db',
+    ...extra,
+  });
+  const conToken = async (extra?: Record<string, unknown>, escenario: Partial<Escenario> = {}) =>
+    preparar({
       modo: 'jwt',
       roles: ROLES,
-      autorizacion: `Bearer ${token}`,
-      rolesRrhh: ['ANALISTA_COMPRAS'],
+      autorizacion: `Bearer ${await jwt.signAsync(payloadRrhh(extra), { expiresIn: '8h' })}`,
+      ...escenario,
     });
+
+  it('token válido → autentica con los roles vigentes en RRHH, no los del payload', async () => {
+    const { guard, ctx, req, porId } = await conToken({}, { rolesRrhh: ['ANALISTA_COMPRAS'] });
     await expect(guard.canActivate(ctx)).resolves.toBe(true);
     expect(porId).toHaveBeenCalledWith(301);
+    // El payload dice Administrador, pero en RRHH es ANALISTA_COMPRAS: no hay ADMIN
     expect(req.usuario?.roles).toEqual(['SOLICITANTE', 'COMPRADOR']);
+  });
+
+  it('acepta sub como texto de dígitos si coincide con employeeId', async () => {
+    const { guard, ctx } = await conToken({ sub: '301' });
+    await expect(guard.canActivate(ctx)).resolves.toBe(true);
+  });
+
+  it.each([
+    ['source distinto de "db"', { source: 'mock' }],
+    ['sin source', { source: undefined }],
+    ['employeeId distinto de sub', { employeeId: 302 }],
+    ['sin employeeId', { employeeId: undefined }],
+    ['sub no numérico', { sub: 'carlos', employeeId: 'carlos' }],
+    ['sub cero', { sub: 0, employeeId: 0 }],
+  ])('%s → NO_AUTENTICADO sin consultar RRHH', async (_caso, extra) => {
+    const { guard, ctx, porId } = await conToken(extra);
+    expect(await codigoError(guard.canActivate(ctx))).toBe('NO_AUTENTICADO');
+    expect(porId).not.toHaveBeenCalled();
+  });
+
+  it('token sin exp → NO_AUTENTICADO', async () => {
+    const token = await jwt.signAsync(payloadRrhh());
+    const { guard, ctx } = preparar({ modo: 'jwt', roles: ROLES, autorizacion: `Bearer ${token}` });
+    expect(await codigoError(guard.canActivate(ctx))).toBe('NO_AUTENTICADO');
   });
 
   it('ignora X-Empleado-Id: sin token → NO_AUTENTICADO', async () => {
@@ -167,20 +206,26 @@ describe('AuthGuard (AUTH_MODE=jwt)', () => {
 
   it('token firmado con otro secreto → NO_AUTENTICADO', async () => {
     const otro = new JwtService({ secret: 'otro-secreto-distinto-0123456789abcdef' });
-    const token = await otro.signAsync({ sub: 301 });
+    const token = await otro.signAsync(payloadRrhh(), { expiresIn: '8h' });
     const { guard, ctx } = preparar({ modo: 'jwt', roles: ROLES, autorizacion: `Bearer ${token}` });
     expect(await codigoError(guard.canActivate(ctx))).toBe('NO_AUTENTICADO');
   });
 
-  it('token expirado → NO_AUTENTICADO', async () => {
-    const token = await jwt.signAsync({ sub: 301, exp: Math.floor(Date.now() / 1000) - 60 });
+  it('token expirado → NO_AUTENTICADO con aviso de volver al portal', async () => {
+    const token = await jwt.signAsync(payloadRrhh({ exp: Math.floor(Date.now() / 1000) - 60 }));
     const { guard, ctx } = preparar({ modo: 'jwt', roles: ROLES, autorizacion: `Bearer ${token}` });
-    expect(await codigoError(guard.canActivate(ctx))).toBe('NO_AUTENTICADO');
+    const error = await guard.canActivate(ctx).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ErrorDominio);
+    expect((error as ErrorDominio).message).toMatch(/expiró.*portal de RRHH/);
   });
 
   it('empleado desactivado en RRHH tras emitir el token → NO_AUTENTICADO', async () => {
-    const token = await jwt.signAsync({ sub: 9999 });
-    const { guard, ctx } = preparar({ modo: 'jwt', roles: ROLES, autorizacion: `Bearer ${token}` });
+    const { guard, ctx } = await conToken({ sub: 9999, employeeId: 9999 });
+    expect(await codigoError(guard.canActivate(ctx))).toBe('NO_AUTENTICADO');
+  });
+
+  it('cuenta de RRHH bloqueada (rrhh.usuario no activo) → NO_AUTENTICADO', async () => {
+    const { guard, ctx } = await conToken({}, { cuenta: false });
     expect(await codigoError(guard.canActivate(ctx))).toBe('NO_AUTENTICADO');
   });
 });

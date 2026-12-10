@@ -1,16 +1,23 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { alExpirar, fijarEmpleadoActual, fijarToken } from '../api/cliente';
-import { iniciarSesion, obtenerConfigAuth, obtenerUsuarioActual } from '../api/compras';
+import { obtenerConfigAuth, obtenerUsuarioActual } from '../api/compras';
 import type { EmpleadoRef, ModoAuth, Rol } from '../types/api';
 
 // El modo lo decide el backend (GET /auth/config):
 // - dev: el usuario se elige en un selector de empleados (sin contraseña) y se recuerda en el
 //   navegador. Sus roles los calcula el backend (GET /auth/me).
-// - jwt: login con email y contraseña de RRHH (POST /auth/login). El token se guarda en el
-//   navegador; si expira, la API responde 401 y se vuelve a la pantalla de login.
+// - jwt: Compras NO tiene login propio. El portal de RRHH abre el módulo con su token en el
+//   fragmento de la URL (http://localhost:<puerto>/#token=<JWT>). Al cargar se lee, se guarda,
+//   se quita de la URL y se valida con GET /auth/me. Sin token o con la sesión vencida (8 h, sin
+//   renovación) se muestra el enlace al portal de RRHH para volver a iniciar sesión allí.
 
 const CLAVE_EMPLEADO = 'compras.empleadoActual';
 const CLAVE_TOKEN = 'compras.token';
+
+/** Portal de RRHH, donde se inicia sesión en modo jwt (no admite URL de retorno). */
+export const PORTAL_RRHH = (
+  import.meta.env.VITE_RRHH_PORTAL_URL || 'http://localhost:8081/'
+).trim();
 
 interface Sesion {
   /** null mientras se consulta GET /auth/config. */
@@ -20,13 +27,11 @@ interface Sesion {
   empleado: EmpleadoRef | null;
   /** Roles del empleado según el backend (vacío mientras cargan o sin usuario). */
   roles: Rol[];
-  /** Mensaje para la pantalla de login (p. ej. sesión expirada). */
-  avisoLogin: string | null;
+  /** Mensaje para la pantalla sin sesión (sesión expirada o token inválido). */
+  avisoSesion: string | null;
   tieneRol: (...roles: Rol[]) => boolean;
   /** Solo AUTH_MODE=dev. */
   seleccionar: (empleado: EmpleadoRef | null) => void;
-  /** Solo AUTH_MODE=jwt. Lanza ErrorApi si las credenciales no son válidas. */
-  entrar: (email: string, password: string) => Promise<void>;
   cerrarSesion: () => void;
 }
 
@@ -59,12 +64,31 @@ function leerEmpleadoGuardado(): EmpleadoRef | null {
   }
 }
 
+/**
+ * Token que trae el portal de RRHH en `#token=<JWT>`. Se quita de la URL de inmediato
+ * (history.replaceState) para que no quede en el historial ni se copie al compartir el enlace.
+ */
+function tomarTokenDeLaUrl(): string | null {
+  const fragmento = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  const token = fragmento.get('token');
+  if (window.location.hash) {
+    fragmento.delete('token');
+    const resto = fragmento.toString();
+    const url = window.location.pathname + window.location.search + (resto ? `#${resto}` : '');
+    window.history.replaceState(null, '', url);
+  }
+  return token?.trim() || null;
+}
+
+// Se toma al cargar el módulo (antes del primer render) para limpiar la URL cuanto antes
+const tokenRecibido = tomarTokenDeLaUrl();
+
 export function SesionProvider({ children }: { children: ReactNode }) {
   const [modo, setModo] = useState<ModoAuth | null>(null);
   const [errorModo, setErrorModo] = useState<string | null>(null);
   const [empleado, setEmpleado] = useState<EmpleadoRef | null>(null);
   const [roles, setRoles] = useState<Rol[]>([]);
-  const [avisoLogin, setAvisoLogin] = useState<string | null>(null);
+  const [avisoSesion, setAvisoSesion] = useState<string | null>(null);
 
   const cerrarSesion = useCallback(() => {
     fijarToken(null);
@@ -75,7 +99,7 @@ export function SesionProvider({ children }: { children: ReactNode }) {
     setRoles([]);
   }, []);
 
-  // 1) Modo del backend y restauración de la sesión guardada
+  // 1) Modo del backend y restauración de la sesión
   useEffect(() => {
     let vigente = true;
     obtenerConfigAuth()
@@ -88,6 +112,8 @@ export function SesionProvider({ children }: { children: ReactNode }) {
           setEmpleado(guardado);
         } else {
           escribir(CLAVE_EMPLEADO, null);
+          // Un token nuevo del portal reemplaza al guardado (puede ser otro usuario)
+          if (tokenRecibido) escribir(CLAVE_TOKEN, tokenRecibido);
           const token = leer(CLAVE_TOKEN);
           if (token) {
             fijarToken(token);
@@ -96,9 +122,14 @@ export function SesionProvider({ children }: { children: ReactNode }) {
               if (!vigente) return;
               setEmpleado({ idEmpleado: u.idEmpleado, nombre: u.nombre });
               setRoles(u.roles);
-            } catch {
-              // Token expirado o inválido: se pide login de nuevo
-              if (vigente) cerrarSesion();
+            } catch (e) {
+              if (!vigente) return;
+              cerrarSesion();
+              setAvisoSesion(
+                e instanceof Error
+                  ? e.message
+                  : 'Tu sesión no es válida. Vuelve a entrar desde RRHH.',
+              );
             }
           }
         }
@@ -112,12 +143,12 @@ export function SesionProvider({ children }: { children: ReactNode }) {
     };
   }, [cerrarSesion]);
 
-  // 2) jwt: un 401 con token (expiró o RRHH desactivó al empleado) cierra la sesión
+  // 2) jwt: un 401 con token (expiró o RRHH desactivó la cuenta) cierra la sesión
   useEffect(() => {
     if (modo !== 'jwt') return;
     alExpirar(() => {
       cerrarSesion();
-      setAvisoLogin('Tu sesión expiró. Vuelve a iniciar sesión.');
+      setAvisoSesion('Tu sesión expiró. Vuelve a iniciar sesión en el portal de RRHH.');
     });
     return () => alExpirar(null);
   }, [modo, cerrarSesion]);
@@ -143,15 +174,6 @@ export function SesionProvider({ children }: { children: ReactNode }) {
     setEmpleado(nuevo);
   }, []);
 
-  const entrar = useCallback(async (email: string, password: string) => {
-    const { token, usuario } = await iniciarSesion(email, password);
-    fijarToken(token);
-    escribir(CLAVE_TOKEN, token);
-    setAvisoLogin(null);
-    setRoles(usuario.roles);
-    setEmpleado({ idEmpleado: usuario.idEmpleado, nombre: usuario.nombre });
-  }, []);
-
   const tieneRol = useCallback(
     (...buscados: Rol[]) => buscados.some((r) => roles.includes(r)),
     [roles],
@@ -164,10 +186,9 @@ export function SesionProvider({ children }: { children: ReactNode }) {
         errorModo,
         empleado,
         roles,
-        avisoLogin,
+        avisoSesion,
         tieneRol,
         seleccionar,
-        entrar,
         cerrarSesion,
       }}
     >

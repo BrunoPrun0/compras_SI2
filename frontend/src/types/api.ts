@@ -20,7 +20,7 @@ export interface UsuarioActual extends EmpleadoRef {
   roles: Rol[];
 }
 
-/** AUTH_MODE del backend: dev = selector sin contraseña; jwt = login con usuario de RRHH. */
+/** AUTH_MODE del backend: dev = selector sin contraseña; jwt = token del portal de RRHH. */
 export type ModoAuth = 'dev' | 'jwt';
 
 export interface Producto {

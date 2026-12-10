@@ -88,7 +88,7 @@ psql "host=<HOST> port=5432 dbname=<BD> user=<USUARIO> sslmode=require" -v ON_ER
   SELECT count(*) FROM compras.compras_oc WHERE id_empleado BETWEEN 300 AND 399;                                   -- 0
   SELECT count(*) FROM compras.compras_sc WHERE id_gestor = id_empleado;                                           -- 0
   ```
-- **Configuración que acompaña al remapeo** (en el `backend/.env` de cada integrante): `FUENTE_EMPLEADOS=rrhh`, `RRHH_ROLES_PRUEBA=` vacía, `AUTH_MODE=jwt` y su `JWT_SECRET`.
+- **Configuración que acompaña al remapeo** (en el `backend/.env` de cada integrante): `FUENTE_EMPLEADOS=rrhh`, `RRHH_ROLES_PRUEBA=` vacía, `AUTH_MODE=jwt` y el `JWT_SECRET` del portal de RRHH.
 - **Efecto secundario conocido:** el seed #3 había registrado las recepciones de las OC 1, 2, 3 y 7 con el empleado de prueba 304, un operador de Logística. Al remapear quedaron a nombre de 34. Es un dato de prueba y no se corrige a mano.
 - **Volver a ejecutar:** no cambia nada, porque ya no quedan ids 301–310.
 
@@ -126,7 +126,7 @@ psql "host=<HOST> port=5432 dbname=<BD> user=<USUARIO> sslmode=require" -v ON_ER
 | Inventario | FK de `inventario.inv_recepciones_compra` hacia `compras_oc` y `compras_proveedor` (validadas) | No se puede borrar una OC o un proveedor con ingresos en Inventario. Una OC con ingresos no se puede cancelar (regla del backend) |
 | Logística | FK de `logistica.log_recepcion` hacia `compras_oc`, `compras_proveedor` y `rrhh.empleado` (`NOT VALID`) | Lo mismo con las actas de recepción |
 | Logística | Borró sus actas de prueba: `log_recepcion` está vacía al 09/12 | No hay recepciones que sincronizar. La OC 14 tiene un ingreso en Inventario sin acta, que Logística debe registrar |
-| RRHH | Creó a los empleados 31–34 y 36 con sus usuarios (`rrhh.usuario`) | Habilitó el #6 y el login real |
+| RRHH | Creó a los empleados 31–34 y 36 con sus usuarios (`rrhh.usuario`), y el usuario de Tomás Navarro (id 10, Administrador) | Habilitó el #6, el acceso con el JWT de RRHH y un ADMIN que puede entrar |
 
 **Aviso para Logística:** Compras ya no usa `logistica.test_log_rrhh_empleado` en producción (solo el modo dev, `FUENTE_EMPLEADOS=prueba`). Pueden borrarla si quieren.
 
@@ -134,7 +134,6 @@ psql "host=<HOST> port=5432 dbname=<BD> user=<USUARIO> sslmode=require" -v ON_ER
 
 ## 4. Pendiente
 
-- **Usuario ADMIN en RRHH:** Tomás Navarro (id 10) tiene el rol Administrador pero no tiene fila en `rrhh.usuario`, así que no puede iniciar sesión. Pedir a RRHH que le cree su usuario o que asigne el rol a un integrante.
 - **Acta de la OC 14:** la registra Logística con la guía `GP-PRUEBA-OC14-01`.
 - **FK desde nuestras columnas de empleado hacia `rrhh.empleado`** (opcional): `compras_sc.id_empleado`, `id_gestor`, `compras_oc.id_empleado` y `compras_historial_estado.id_empleado`. Desde el #6 todos los ids existen en RRHH, así que se pueden crear validadas. Requiere un script `06_*` y avisar antes.
 

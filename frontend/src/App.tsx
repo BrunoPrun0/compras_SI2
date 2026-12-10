@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { MainLayout } from './components/MainLayout';
 import { SesionProvider, useSesion } from './context/SesionContext';
-import { LoginPage } from './pages/login/LoginPage';
+import { SinSesionPage } from './pages/sin-sesion/SinSesionPage';
 import { PanelPage } from './pages/panel/PanelPage';
 import { SolicitudesPage } from './pages/solicitudes/SolicitudesPage';
 import { OrdenesPage } from './pages/ordenes/OrdenesPage';
@@ -29,7 +29,7 @@ function Inicio() {
     );
   }
   if (modo === null) return null; // consultando GET /auth/config
-  if (modo === 'jwt' && !empleado) return <LoginPage />;
+  if (modo === 'jwt' && !empleado) return <SinSesionPage />;
   return <Contenido />;
 }
 
