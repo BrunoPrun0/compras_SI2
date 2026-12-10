@@ -219,6 +219,17 @@ describe('AuthGuard (AUTH_MODE=jwt, token del portal de RRHH)', () => {
     expect((error as ErrorDominio).message).toMatch(/expiró.*portal de RRHH/);
   });
 
+  it('token válido de la cuenta de demostración (source "demo") → NO_AUTENTICADO con aviso', async () => {
+    const { guard, ctx, porId } = await conToken({ source: 'demo' });
+    const error = await guard.canActivate(ctx).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ErrorDominio);
+    expect((error as ErrorDominio).codigo).toBe('NO_AUTENTICADO');
+    expect((error as ErrorDominio).message).toBe(
+      'La cuenta de demostración de RRHH no puede entrar a Compras. Inicia sesión con la cuenta real de un empleado.',
+    );
+    expect(porId).not.toHaveBeenCalled();
+  });
+
   it('empleado desactivado en RRHH tras emitir el token → NO_AUTENTICADO', async () => {
     const { guard, ctx } = await conToken({ sub: 9999, employeeId: 9999 });
     expect(await codigoError(guard.canActivate(ctx))).toBe('NO_AUTENTICADO');

@@ -133,6 +133,12 @@ export class AuthGuard implements CanActivate {
         'Sesión inválida. Vuelve a iniciar sesión en el portal de RRHH',
       );
     }
+    if (payload.source === 'demo') {
+      throw new ErrorDominio(
+        'NO_AUTENTICADO',
+        'La cuenta de demostración de RRHH no puede entrar a Compras. Inicia sesión con la cuenta real de un empleado.',
+      );
+    }
     const id = idEntero(payload.sub);
     if (
       id === null ||
