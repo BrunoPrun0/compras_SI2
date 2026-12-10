@@ -22,6 +22,9 @@
 --   * Empleados 301..310 de logistica.test_log_rrhh_empleado, la tabla que lee el
 --     backend con FUENTE_EMPLEADOS=prueba. NO existen en rrhh.empleado: hay que
 --     remaparlos antes de pasar a FUENTE_EMPLEADOS=rrhh (docs/decisiones.md §1.1).
+--   * OBSOLETO desde schema/05_empleados_rrhh.sql (ids 301..310 → empleados reales):
+--     si se volviera a ejecutar, duplicaría las SC y OC con los ids de prueba. Se niega
+--     a correr si ya existe ese remapeo.
 --
 -- Fechas: se escriben en hora de Chile y se guardan en UTC (convención del
 -- backend, ver backend/src/common/fechas.ts). Folios: SC-AAAA-NNNNN / OC-AAAA-NNNNN.
@@ -78,6 +81,10 @@ BEGIN
   WHERE NOT EXISTS (SELECT 1 FROM logistica.test_log_rrhh_empleado e WHERE e.id_empleado = g.id);
   IF v_faltan > 0 THEN
     RAISE EXCEPTION 'Faltan % empleados (ids 301..310) en la tabla de empleados', v_faltan;
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM compras.compras_sc WHERE id_empleado IN (31, 32, 33, 34, 36)) THEN
+    RAISE EXCEPTION 'Seed obsoleto: los empleados ya se remaparon a RRHH (schema/05_empleados_rrhh.sql)';
   END IF;
 
   ---------------------------------------------------------------- SC

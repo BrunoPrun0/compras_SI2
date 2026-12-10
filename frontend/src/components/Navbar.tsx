@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react';
-import { SelectorEmpleado } from './SelectorEmpleado';
+import { UsuarioActualBadge } from './SelectorEmpleado';
 import type { NavItem, ViewId } from '../types/navigation';
 
 // Estructura de navegación del módulo: fácil de ampliar cuando se definan nuevas vistas.
@@ -52,14 +52,14 @@ export function Navbar({ currentView, onNavigate, onNuevaSolicitud }: NavbarProp
         </ul>
       </nav>
 
-      {/* Acceso rápido y usuario actual (Sprint 2: selector de empleado, sin login) */}
+      {/* Acceso rápido y usuario actual (selector en AUTH_MODE=dev, sesión en jwt) */}
       <div className="lesgo-session-group">
         <button type="button" className="quick-action-btn" onClick={onNuevaSolicitud}>
           <Plus size={16} strokeWidth={2.4} />
           <span>Nueva solicitud</span>
         </button>
 
-        <SelectorEmpleado />
+        <UsuarioActualBadge />
       </div>
     </header>
   );

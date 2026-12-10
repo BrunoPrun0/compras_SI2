@@ -1,6 +1,7 @@
 import { ExecutionContext } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
+import { JwtService } from '@nestjs/jwt';
 import type { Entorno } from '../common/config';
 import { ErrorDominio } from '../common/errores';
 import { AuthGuard } from './auth.guard';
@@ -8,6 +9,7 @@ import { EmpleadosRepository } from './empleados.repository';
 import { CLAVE_PUBLICO, CLAVE_ROLES, CLAVE_SERVICIO, Rol, UsuarioAutenticado } from './roles';
 
 const CARLOS = { idEmpleado: 301, nombre: 'Carlos Gómez' };
+const jwt = new JwtService({ secret: 'secreto-de-prueba-para-tests-0123456789' });
 
 interface Escenario {
   header?: string;
@@ -16,9 +18,18 @@ interface Escenario {
   modo?: 'dev' | 'jwt';
   /** Roles de RRHH (reales + inyectados) que devuelve la fuente para CARLOS */
   rolesRrhh?: string[];
+  /** Valor del header Authorization (AUTH_MODE=jwt) */
+  autorizacion?: string;
 }
 
-function preparar({ header, roles, publico = false, modo = 'dev', rolesRrhh = [] }: Escenario) {
+function preparar({
+  header,
+  roles,
+  publico = false,
+  modo = 'dev',
+  rolesRrhh = [],
+  autorizacion,
+}: Escenario) {
   const metadatos: Record<string, unknown> = { [CLAVE_PUBLICO]: publico, [CLAVE_ROLES]: roles };
   const reflector = {
     getAllAndOverride: (clave: string) => metadatos[clave],
@@ -30,7 +41,12 @@ function preparar({ header, roles, publico = false, modo = 'dev', rolesRrhh = []
   const config = { get: () => modo } as unknown as ConfigService<Entorno, true>;
 
   const req: { header: (n: string) => string | undefined; usuario?: UsuarioAutenticado } = {
-    header: (n) => (n.toLowerCase() === 'x-empleado-id' ? header : undefined),
+    header: (n) => {
+      const nombre = n.toLowerCase();
+      if (nombre === 'x-empleado-id') return header;
+      if (nombre === 'authorization') return autorizacion;
+      return undefined;
+    },
   };
   const ctx = {
     getHandler: () => function handler() {},
@@ -38,7 +54,7 @@ function preparar({ header, roles, publico = false, modo = 'dev', rolesRrhh = []
     switchToHttp: () => ({ getRequest: () => req }),
   } as unknown as ExecutionContext;
 
-  return { guard: new AuthGuard(reflector, empleados, config), ctx, req, porId };
+  return { guard: new AuthGuard(reflector, empleados, config, jwt), ctx, req, porId };
 }
 
 async function codigoError(promesa: Promise<unknown>): Promise<string> {
@@ -117,8 +133,54 @@ describe('AuthGuard (AUTH_MODE=dev)', () => {
     expect(await codigoError(guard.canActivate(ctx))).toBe('SIN_PERMISO');
   });
 
-  it('AUTH_MODE=jwt aún no autentica (Sprint 3) → NO_AUTENTICADO', async () => {
-    const { guard, ctx } = preparar({ header: '301', roles: ['SOLICITANTE'], modo: 'jwt' });
+});
+
+describe('AuthGuard (AUTH_MODE=jwt)', () => {
+  const ROLES: Rol[] = ['SOLICITANTE'];
+
+  it('token válido → autentica y relee los roles desde RRHH', async () => {
+    const token = await jwt.signAsync({ sub: 301 });
+    const { guard, ctx, req, porId } = preparar({
+      modo: 'jwt',
+      roles: ROLES,
+      autorizacion: `Bearer ${token}`,
+      rolesRrhh: ['ANALISTA_COMPRAS'],
+    });
+    await expect(guard.canActivate(ctx)).resolves.toBe(true);
+    expect(porId).toHaveBeenCalledWith(301);
+    expect(req.usuario?.roles).toEqual(['SOLICITANTE', 'COMPRADOR']);
+  });
+
+  it('ignora X-Empleado-Id: sin token → NO_AUTENTICADO', async () => {
+    const { guard, ctx, porId } = preparar({ modo: 'jwt', roles: ROLES, header: '301' });
+    expect(await codigoError(guard.canActivate(ctx))).toBe('NO_AUTENTICADO');
+    expect(porId).not.toHaveBeenCalled();
+  });
+
+  it.each(['Bearer', 'Basic abc', 'Bearer no-es-un-jwt'])(
+    'Authorization %p → NO_AUTENTICADO',
+    async (autorizacion) => {
+      const { guard, ctx } = preparar({ modo: 'jwt', roles: ROLES, autorizacion });
+      expect(await codigoError(guard.canActivate(ctx))).toBe('NO_AUTENTICADO');
+    },
+  );
+
+  it('token firmado con otro secreto → NO_AUTENTICADO', async () => {
+    const otro = new JwtService({ secret: 'otro-secreto-distinto-0123456789abcdef' });
+    const token = await otro.signAsync({ sub: 301 });
+    const { guard, ctx } = preparar({ modo: 'jwt', roles: ROLES, autorizacion: `Bearer ${token}` });
+    expect(await codigoError(guard.canActivate(ctx))).toBe('NO_AUTENTICADO');
+  });
+
+  it('token expirado → NO_AUTENTICADO', async () => {
+    const token = await jwt.signAsync({ sub: 301, exp: Math.floor(Date.now() / 1000) - 60 });
+    const { guard, ctx } = preparar({ modo: 'jwt', roles: ROLES, autorizacion: `Bearer ${token}` });
+    expect(await codigoError(guard.canActivate(ctx))).toBe('NO_AUTENTICADO');
+  });
+
+  it('empleado desactivado en RRHH tras emitir el token → NO_AUTENTICADO', async () => {
+    const token = await jwt.signAsync({ sub: 9999 });
+    const { guard, ctx } = preparar({ modo: 'jwt', roles: ROLES, autorizacion: `Bearer ${token}` });
     expect(await codigoError(guard.canActivate(ctx))).toBe('NO_AUTENTICADO');
   });
 });
@@ -149,7 +211,7 @@ describe('AuthGuard (@SoloServicio con X-Api-Key)', () => {
       getClass: () => class Controlador {},
       switchToHttp: () => ({ getRequest: () => req }),
     } as unknown as ExecutionContext;
-    return { guard: new AuthGuard(reflector, empleados, config), ctx, porId };
+    return { guard: new AuthGuard(reflector, empleados, config, jwt), ctx, porId };
   }
 
   it('clave correcta → pasa sin consultar empleados', async () => {

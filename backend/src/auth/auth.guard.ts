@@ -1,6 +1,7 @@
 import { CanActivate, ExecutionContext, Injectable, Logger } from '@nestjs/common';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
+import { JwtService, TokenExpiredError } from '@nestjs/jwt';
 import { Reflector } from '@nestjs/core';
 import { Request } from 'express';
 import type { Entorno } from '../common/config';
@@ -24,7 +25,8 @@ const MAX_INT_PG = 2_147_483_647;
  * Guard global: autentica y valida el rol en cada endpoint (RT2, V11).
  * - AUTH_MODE=dev: el usuario viene del header X-Empleado-Id. Sus roles salen de sus roles de
  *   RRHH (más los inyectados en RRHH_ROLES_PRUEBA) traducidos con ROLES_DESDE_RRHH.
- * - AUTH_MODE=jwt: Sprint 3 (login con RRHH). Los controladores no cambian.
+ * - AUTH_MODE=jwt: token de POST /auth/login en `Authorization: Bearer`. El token solo trae el
+ *   id del empleado: sus roles (y que siga activo) se leen de RRHH en cada petición.
  * - Endpoints @SoloServicio: otro módulo con su X-Api-Key; no aceptan usuarios.
  */
 @Injectable()
@@ -37,6 +39,7 @@ export class AuthGuard implements CanActivate {
     private readonly reflector: Reflector,
     private readonly empleados: EmpleadosRepository,
     config: ConfigService<Entorno, true>,
+    private readonly jwt: JwtService,
   ) {
     this.modo = config.get('AUTH_MODE', { infer: true });
     this.claves = { FINANZAS: config.get('API_KEY_FINANZAS', { infer: true }) ?? '' };
@@ -91,12 +94,34 @@ export class AuthGuard implements CanActivate {
   }
 
   private async autenticar(req: Request): Promise<UsuarioAutenticado> {
-    if (this.modo !== 'dev') {
-      throw new ErrorDominio(
-        'NO_AUTENTICADO',
-        'El login con RRHH aún no está disponible (Sprint 3)',
-      );
+    const id = this.modo === 'jwt' ? await this.idDesdeToken(req) : this.idDesdeHeader(req);
+    const empleado = await this.empleados.paraSesion(id);
+    if (!empleado) {
+      throw new ErrorDominio('NO_AUTENTICADO', `El empleado ${id} no existe o no está activo`);
     }
+    const { rolesRrhh, ...ref } = empleado;
+    return { ...ref, roles: rolesInternos(rolesRrhh) };
+  }
+
+  /** AUTH_MODE=jwt: `Authorization: Bearer <token>` firmado por POST /auth/login. */
+  private async idDesdeToken(req: Request): Promise<number> {
+    const [tipo, token] = (req.header('authorization') ?? '').split(' ');
+    if (tipo !== 'Bearer' || !token) {
+      throw new ErrorDominio('NO_AUTENTICADO', 'Inicia sesión para continuar');
+    }
+    try {
+      const { sub } = await this.jwt.verifyAsync<{ sub: number }>(token);
+      if (Number.isInteger(sub) && sub > 0 && sub <= MAX_INT_PG) return sub;
+    } catch (e) {
+      if (e instanceof TokenExpiredError) {
+        throw new ErrorDominio('NO_AUTENTICADO', 'Tu sesión expiró. Vuelve a iniciar sesión');
+      }
+    }
+    throw new ErrorDominio('NO_AUTENTICADO', 'Sesión inválida. Vuelve a iniciar sesión');
+  }
+
+  /** AUTH_MODE=dev: el id viene en X-Empleado-Id (selector de empleado, sin contraseña). */
+  private idDesdeHeader(req: Request): number {
     // Solo dígitos: Number() aceptaría "1e2", "0x12" o " 3 ". Tope de INT de Postgres.
     const valor = req.header(HEADER_EMPLEADO) ?? '';
     const id = /^\d{1,10}$/.test(valor) ? Number(valor) : 0;
@@ -109,11 +134,6 @@ export class AuthGuard implements CanActivate {
     if (id <= 0 || id > MAX_INT_PG) {
       throw new ErrorDominio('NO_AUTENTICADO', `X-Empleado-Id inválido: "${valor}"`);
     }
-    const empleado = await this.empleados.paraSesion(id);
-    if (!empleado) {
-      throw new ErrorDominio('NO_AUTENTICADO', `El empleado ${id} no existe o no está activo`);
-    }
-    const { rolesRrhh, ...ref } = empleado;
-    return { ...ref, roles: rolesInternos(rolesRrhh) };
+    return id;
   }
 }

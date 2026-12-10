@@ -8,6 +8,7 @@ import type {
   HistorialItem,
   LineaDisponible,
   OrdenDetalle,
+  OrdenDocumento,
   OrdenEntrada,
   OrdenResumen,
   Paginado,
@@ -518,6 +519,14 @@ export function listarOrdenes(f: FiltrosOrdenes = {}): Promise<Paginado<OrdenRes
 export function obtenerOrden(id: number): Promise<OrdenDetalle> {
   const oc = buscar(id);
   return oc ? esperar(oc) : fallar(404, 'NO_ENCONTRADO', 'La orden de compra no existe.');
+}
+
+export function obtenerDocumentoOrden(id: number): Promise<OrdenDocumento> {
+  const oc = buscar(id);
+  const p = oc && proveedores.get(oc.proveedor.idProveedor);
+  return oc && p
+    ? esperar({ ...oc, proveedor: p })
+    : fallar(404, 'NO_ENCONTRADO', 'La orden de compra no existe.');
 }
 
 // El mock ignora idOc: el formulario igual muestra las líneas propias de la OC en edición.

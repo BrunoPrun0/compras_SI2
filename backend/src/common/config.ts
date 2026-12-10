@@ -20,6 +20,10 @@ export interface Entorno {
   DB_POOL_MAX: number;
   CORS_ORIGIN: string;
   AUTH_MODE: 'dev' | 'jwt';
+  /** Firma del token de sesión (AUTH_MODE=jwt). */
+  JWT_SECRET: string;
+  /** Duración del token: número + s|m|h|d (p. ej. 8h). */
+  JWT_EXPIRES_IN: string;
   FUENTE_EMPLEADOS: FuenteEmpleados;
   RRHH_ROLES_PRUEBA: RolesInyectados;
   /** Cada cuántos minutos se sincronizan las recepciones de Logística (0 = sin timer). */
@@ -42,6 +46,19 @@ export function validarEntorno(env: Record<string, unknown>): Entorno {
     throw new Error(
       `FUENTE_EMPLEADOS debe ser ${FUENTES_EMPLEADOS.map((f) => `"${f}"`).join(' o ')}`,
     );
+  }
+
+  const jwtSecret = String(env.JWT_SECRET ?? '').trim();
+  const jwtExpira = String(env.JWT_EXPIRES_IN ?? '').trim() || '8h';
+  if (authMode === 'jwt') {
+    // El login valida contra rrhh.usuario: la tabla de prueba no tiene contraseñas.
+    if (fuente !== 'rrhh') throw new Error('AUTH_MODE=jwt requiere FUENTE_EMPLEADOS=rrhh');
+    if (jwtSecret.length < 32) {
+      throw new Error('AUTH_MODE=jwt requiere JWT_SECRET de al menos 32 caracteres');
+    }
+  }
+  if (!/^\d{1,4}[smhd]$/.test(jwtExpira)) {
+    throw new Error('JWT_EXPIRES_IN debe ser un número seguido de s, m, h o d (p. ej. 8h)');
   }
 
   const minutosSync = String(env.RECEPCIONES_SYNC_MINUTOS ?? '5').trim() || '5';
@@ -68,6 +85,8 @@ export function validarEntorno(env: Record<string, unknown>): Entorno {
     DB_POOL_MAX: Number(env.DB_POOL_MAX || 5),
     CORS_ORIGIN: String(env.CORS_ORIGIN || 'http://localhost:5173'),
     AUTH_MODE: authMode,
+    JWT_SECRET: jwtSecret,
+    JWT_EXPIRES_IN: jwtExpira,
     FUENTE_EMPLEADOS: fuente as FuenteEmpleados,
     RRHH_ROLES_PRUEBA: parsearRolesPrueba(String(env.RRHH_ROLES_PRUEBA ?? '')),
     RECEPCIONES_SYNC_MINUTOS: Number(minutosSync),

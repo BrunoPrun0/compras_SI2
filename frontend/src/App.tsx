@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { MainLayout } from './components/MainLayout';
 import { SesionProvider, useSesion } from './context/SesionContext';
+import { LoginPage } from './pages/login/LoginPage';
 import { PanelPage } from './pages/panel/PanelPage';
 import { SolicitudesPage } from './pages/solicitudes/SolicitudesPage';
 import { OrdenesPage } from './pages/ordenes/OrdenesPage';
@@ -12,6 +13,25 @@ import './App.css';
 
 // Vistas que llaman a la API y por lo tanto necesitan un usuario seleccionado.
 const VISTAS_CON_USUARIO: ViewId[] = ['panel', 'solicitudes', 'ordenes', 'proveedores', 'catalogo'];
+
+/** Decide qué mostrar según el modo de autenticación del backend. */
+function Inicio() {
+  const { modo, errorModo, empleado } = useSesion();
+  if (errorModo) {
+    return (
+      <div className="login-pagina">
+        <div className="placeholder-card">
+          <span className="placeholder-tag">Sin conexión</span>
+          <h2 className="placeholder-title">No se pudo contactar al servidor</h2>
+          <p className="placeholder-description">{errorModo}</p>
+        </div>
+      </div>
+    );
+  }
+  if (modo === null) return null; // consultando GET /auth/config
+  if (modo === 'jwt' && !empleado) return <LoginPage />;
+  return <Contenido />;
+}
 
 function Contenido() {
   const { empleado } = useSesion();
@@ -36,8 +56,8 @@ function Contenido() {
             <span className="placeholder-tag">Sin usuario</span>
             <h2 className="placeholder-title">Elige un usuario para continuar</h2>
             <p className="placeholder-description">
-              Usa el selector de la barra superior para elegir con qué empleado operar. En el Sprint
-              2 no hay login: la API identifica al usuario por el empleado seleccionado.
+              Usa el selector de la barra superior para elegir con qué empleado operar. En modo
+              desarrollo no hay login: la API identifica al usuario por el empleado seleccionado.
             </p>
           </div>
         </div>
@@ -64,7 +84,7 @@ function Contenido() {
 export function App() {
   return (
     <SesionProvider>
-      <Contenido />
+      <Inicio />
     </SesionProvider>
   );
 }

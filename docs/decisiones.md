@@ -13,7 +13,7 @@ Compras es dueño de: **proveedores, solicitudes de compra (SC) y órdenes de co
 | `inv_producto` + `inv_temas` (catálogo) | Inventario | **Solo lectura**. Todos los productos son sets inventariables |
 | `rrhh.empleado`, `rrhh.empleado_rol`, `rrhh.rol`, `rrhh.usuario` | RRHH | **Solo lectura** (empleados, roles y, más adelante, login) |
 | `log_recepcion` + `log_recepcion_detalle` | Logística | **Solo lectura**: de ahí sale la recepción de cada OC (verificación contra guía y OC) |
-| `inv_stock_bodega` | Inventario | **Solo lectura**: stock físico para mostrar junto al tránsito. Compras no toca stock |
+| `inv_stock_bodega` | Inventario | **Solo lectura**: stock físico. Compras no toca stock |
 | `v_kpi_stock_bajo_bodega` (vista) | Inventario | **Solo lectura**: alerta de stock bajo mínimo en el panel (ver abajo) |
 
 ### 1.1 Correspondencia con las tablas de Inventario y Logística
@@ -28,10 +28,14 @@ Estructura verificada en la BD compartida el 27/10/2026. Cada módulo tiene su p
 | RRHH | `rrhh` (publicado; 23 empleados al 08/12/2026, ver abajo) |
 
 **Empleados (fuente intercambiable, `FUENTE_EMPLEADOS` en `backend/.env`):**
-- `prueba` (actual): `logistica.test_log_rrhh_empleado` (ids 301–310). Esos ids **no existen** en `rrhh.empleado`, y todas nuestras SC, OC e historial apuntan a ellos.
-- `rrhh` (final): `rrhh.empleado` (nombre + apellido; activo = `estado = 'activo'`, RRHH no borra empleados) y sus roles en `rrhh.empleado_rol` → `rrhh.rol`.
+- `prueba` (solo desarrollo): `logistica.test_log_rrhh_empleado` (ids 301–310). Esos ids **no existen** en `rrhh.empleado`. Desde el 09/12 ya no queda ninguna SC, OC ni fila de historial apuntando a ellos.
+- `rrhh` (entrega): `rrhh.empleado` (nombre + apellido; activo = `estado = 'activo'`, RRHH no borra empleados) y sus roles en `rrhh.empleado_rol` → `rrhh.rol`.
 - Solo `backend/src/auth/empleados.repository.ts` sabe de dónde vienen los empleados.
-- Para pasar a `rrhh`: (1) RRHH incorpora al equipo de Compras y le asigna sus roles; (2) se remapean los ids 301–310 de nuestras tablas (junto con la limpieza y el seed de la demo); (3) `FUENTE_EMPLEADOS=rrhh` y se vacía `RRHH_ROLES_PRUEBA`.
+- Paso a `rrhh`, hecho el 09/12/2026:
+  - RRHH incorporó al equipo como empleados 31 a 34 y 36, con sus roles. El ADMIN es Tomás Navarro (id 10, rol Administrador).
+  - `database/schema/05_empleados_rrhh.sql` remapeó los ids 301–310 de SC, OC e historial: 303 y 305 → 31; 306 → 32; 301, 302 y 309 → 33; 304, 307 y 310 → 34; 308 → 36.
+  - En el `.env`: `FUENTE_EMPLEADOS=rrhh`, `RRHH_ROLES_PRUEBA` vacía y `AUTH_MODE=jwt`.
+  - El seed `01_seed_compras.sql` quedó obsoleto: se niega a correr si encuentra estos empleados.
 
 Toda referencia a tablas de otro módulo, en SQL y en las entidades de TypeORM (`@Entity({ schema: ... })`), va calificada con su schema (`inventario.inv_producto`, `logistica.log_recepcion`). Los scripts de `database/` empiezan con `SET LOCAL search_path TO compras;` dentro de la transacción.
 
@@ -62,6 +66,8 @@ Toda referencia a tablas de otro módulo, en SQL y en las entidades de TypeORM (
 **Stock físico** de un producto = `SUM(inv_stock_bodega.cantidad_disponible)` de todas las bodegas.
 
 **Alerta de stock bajo mínimo** (acordado con Inventario, 09/12/2026): se lee la vista `inventario.v_kpi_stock_bajo_bodega` (una fila por producto activo y bodega con `cantidad_disponible < cantidad_minima`; trae `deficit_unidades` y `es_quiebre`). No se usa su API (`GET /api/v1/stock`): la vista no necesita API key ni que su servidor esté arriba. `GET /integracion/stock-bajo-minimo` agrupa por producto y calcula `cantidadSugerida = max(Σ déficit − unidades en OC EMITIDA, 0)`. Inventario avisa antes de cambiar las columnas de la vista.
+
+**Fuera del contrato (09/12/2026):** `GET /integracion/transito` y `GET /integracion/oc-emitidas` (HU6.1/HU6.2, vista de unidades en tránsito para Inventario). Inventario no los pidió para el MVP y su backend necesitaría una API key. Quedan en `docs/trabajo-futuro.md` §2.
 
 **Pedidos pendientes a otros grupos:**
 - Logística: ver la lista de cambios en `docs/auditoria-logistica.md` §6.4. ✅ Sus FK `log_recepcion.id_oc → compras_oc` e `id_proveedor → compras_proveedor` (su `db/ddl/004`) ya existen en la BD compartida como `NOT VALID` (09/12/2026); se validan tras la limpieza de las recepciones de prueba (L9).
@@ -101,7 +107,7 @@ BORRADOR ──emitir──▶ EMITIDA ──recepción conforme──▶ COMPLE
    └──cancelar──▶ CANCELADA ◀──cancelar──┘
 ```
 
-- `EMITIDA` = en tránsito (cuenta para las unidades en tránsito, HU6.2).
+- `EMITIDA` = en tránsito: sus cantidades se descuentan de la cantidad sugerida en la alerta de stock bajo mínimo.
 - OC emitida es **inmutable** (no se editan líneas ni cabecera).
 - `CANCELADA` reemplaza al "Rechazado" del BPMN.
 - Las transiciones EMITIDA → COMPLETADA / CON_PROBLEMAS (y CON_PROBLEMAS → COMPLETADA) las aplica el sincronizador según las recepciones de Logística (regla de conformidad en §1.1).
@@ -158,15 +164,19 @@ Los roles vienen de RRHH (`rrhh.rol`, asignados en `rrhh.empleado_rol`). El mapa
 |---|---|
 | `SOLICITANTE` (todo usuario autenticado) | Crear, editar, enviar, anular y ver **sus** SC; ver catálogo |
 | `GESTOR_SC` | Ver todas las SC; aprobar/rechazar (no las propias) |
-| `COMPRADOR` | CRUD proveedores; ver SC; crear, emitir, cancelar y resolver OC; ver tránsito |
-| `INVENTARIO` | Ver OC emitidas y unidades en tránsito |
+| `COMPRADOR` | CRUD proveedores; ver SC; crear, emitir, cancelar y resolver OC |
+| `INVENTARIO` | Ver el listado y el detalle de las OC (filtrable por EMITIDA) |
 | `ADMIN` | Todo lo anterior + historial de auditoría + forzar sincronización de recepciones |
 
 El analista de Power BI no usa la aplicación: se conecta a las vistas de solo lectura (RT3).
 
 ## 5. Contrato de la API REST
 
-Base: `/api`. JSON. Autenticación con `Authorization: Bearer <jwt>` (Sprint 3). En `AUTH_MODE=dev` el usuario actual va en el header `X-Empleado-Id: <idEmpleado>` y sus roles salen de §4; sin header (o con un id inexistente o inactivo) → 401 `NO_AUTENTICADO`.
+Base: `/api`. JSON. Dos modos (`AUTH_MODE`):
+- `jwt` (entrega): `POST /auth/login` con email y contraseña de `rrhh.usuario` (bcrypt) devuelve un token HS256 que solo trae `sub = idEmpleado` y dura `JWT_EXPIRES_IN` (8 h por defecto). Se manda en `Authorization: Bearer <token>`. En cada petición se vuelven a leer de RRHH el estado y los roles del empleado, así que un cambio en RRHH se aplica de inmediato. Exige `FUENTE_EMPLEADOS=rrhh`. Compras solo lee `rrhh.usuario` (no actualiza `ultimo_login` ni `intentos_fallidos`).
+- `dev`: el usuario actual va en el header `X-Empleado-Id: <idEmpleado>`.
+
+En ambos, los roles salen de §4. Sin credencial válida, con un token expirado o con un empleado inexistente o inactivo → 401 `NO_AUTENTICADO`.
 Errores: `{ "statusCode": 400, "code": "SC_INCOMPLETA", "message": "texto para el usuario", "details": {...} }`.
 Listados paginados: `?page=1&pageSize=20` → `{ "items": [...], "total": 123, "page": 1, "pageSize": 20 }`.
 Fechas en ISO 8601. Montos como número (CLP, sin decimales en pantalla).
@@ -174,6 +184,8 @@ Fechas en ISO 8601. Montos como número (CLP, sin decimales en pantalla).
 | Método y ruta | Roles | Descripción |
 |---|---|---|
 | `POST /auth/login` | público | `{usuario, password}` → `{token, usuario: {idEmpleado, nombre, roles[]}}` |
+| `GET /auth/config` | público | `{modo: 'dev' \| 'jwt'}`: el frontend decide si muestra login o selector |
+| `POST /auth/login` | público | `{usuario (email), password}` → `{token, usuario}`. 401 con el mismo mensaje si el email no existe o la clave no coincide |
 | `GET /auth/me` | autenticado | Usuario actual y roles |
 | `GET /catalogo/productos?q=&soloActivos=true&page=&pageSize=` | autenticado | Catálogo (lectura de `inv_producto`) → `Paginado<Producto>`; `q` busca en nombre, SKU y colección |
 | `GET /empleados?q=` | autenticado (en Sprint 2, público) | Lectura de `rrhh_empleado` para el selector de usuario y los filtros por solicitante → `EmpleadoRef[]` (máx. 50) |
@@ -200,8 +212,6 @@ Fechas en ISO 8601. Montos como número (CLP, sin decimales en pantalla).
 | `POST /ordenes/:id/cancelar` | COMPRADOR, ADMIN | `{motivo}` → CANCELADA (desde EMITIDA, solo si no tiene recepciones en Logística) |
 | `POST /ordenes/:id/resolver` | COMPRADOR | `{resultado: "COMPLETADA" \| "CANCELADA", comentario}` desde CON_PROBLEMAS |
 | `GET /ordenes/:id/documento` | COMPRADOR, ADMIN | Datos para el documento imprimible (HU4.2) |
-| `GET /integracion/transito?idProducto=` | INVENTARIO, COMPRADOR, ADMIN | Unidades en tránsito por producto (Σ cantidades en OC EMITIDA) |
-| `GET /integracion/oc-emitidas` | INVENTARIO, ADMIN | OC EMITIDA con líneas, cantidades y fecha comprometida (HU6.1) |
 | `GET /integracion/finanzas/ordenes?habilitada=` | servicio Finanzas (`X-Api-Key`) | OC no BORRADOR para cuentas por pagar; `habilitada=true` → solo COMPLETADA → `OrdenFinanzas[]` (snake_case) |
 | `GET /integracion/finanzas/ordenes/:id_oc` | servicio Finanzas (`X-Api-Key`) | Una OC → `OrdenFinanzas`; 404 si no existe o está en BORRADOR |
 | `GET /integracion/stock-bajo-minimo` | autenticado | Productos bajo su mínimo en alguna bodega (vista de Inventario) → `AlertaStock[]`, primero los quiebres y luego por mayor déficit |
@@ -279,7 +289,6 @@ interface HistorialItem {
 interface DuplicadoSc { idSolicitud: number; folio: string; estado: EstadoSc; producto: Producto; cantidad: number }
 // 409 SC_POSIBLE_DUPLICADO → details: { duplicados: DuplicadoSc[] }
 
-interface TransitoProducto { producto: Producto; stockFisico: number; cantidadEnTransito: number; ordenes: { folio: string; cantidad: number; fechaEntregaEsperada: Fecha }[] }
 
 interface AlertaStock {
   producto: Producto; deficitTotal: number; esQuiebre: boolean; cantidadEnTransito: number; cantidadSugerida: number;
@@ -310,10 +319,16 @@ interface Paginado<T> { items: T[]; total: number; page: number; pageSize: numbe
 
 Vista táctica: cumplimiento y problemas por proveedor, SC pendientes por antigüedad. Vista estratégica: gasto mensual, tendencia de tiempos de ciclo.
 
+Vistas creadas el 09/12 con `database/analitica/01_vistas_kpi.sql`: `compras.v_kpi_oc`, `v_kpi_oc_detalle`, `v_kpi_gasto_proveedor_mes`, `v_kpi_cumplimiento_plazos`, `v_kpi_ciclo_sc_oc`, `v_kpi_tasas_mes` y `v_kpi_sc_pendientes`.
+- Power BI usa el usuario del equipo, decidido el 09/12: no se crea un usuario de solo lectura. Solo lee las vistas `v_kpi_*`.
+- Guía para armar el tablero: `docs/powerbi/GUIA_POWERBI.md`.
+
 ## 7. Datos
 
 - ≥ 10 registros por tabla (Sprint 2).
 - ≥ 100 registros en tabla crítica: **`compras_oc` + `compras_detalle`** con OC históricas generadas por script (fechas en los últimos 12 meses, estados variados), lo que además alimenta los KPIs (Sprint 4).
+  - Hecho el 09/12 con `database/seeds/02_seed_historico.sql`: 110 OC entre diciembre de 2025 y noviembre de 2026. Con eso hay 124 OC y 293 líneas en total.
+  - Ninguna OC histórica queda EMITIDA, CON_PROBLEMAS ni BORRADOR, para no aparecer en Logística ni en las líneas disponibles. Las COMPLETADA sí aparecen como habilitadas para pago en Finanzas.
 - Scripts DDL en `database/schema/`, DML en `database/seeds/`, vistas en `database/analitica/`.
 - Todo el equipo trabaja directo sobre la BD compartida del profesor: los scripts de esquema y seeds los ejecuta **una sola persona, avisando al equipo**; ningún script borra datos existentes (seeds idempotentes con `ON CONFLICT DO NOTHING`).
 
@@ -322,7 +337,7 @@ Vista táctica: cumplimiento y problemas por proveedor, SC pendientes por antig�
 | Sprint | Entrega | Alcance |
 |---|---|---|
 | 2 | 28/10 | Proveedores (form + listado), SC (crear/editar/enviar/listar/detalle), catálogo en lectura, seeds ≥ 10, validaciones V1–V3. Usuario actual por selector de empleado (sin login) |
-| 3 | 18/11 | Login con RRHH + roles (V11), aprobación/rechazo (V4–V6), OC completa (V7–V10), historial, integración con recepciones de Logística, unidades en tránsito |
+| 3 | 18/11 | Login con RRHH + roles (V11), aprobación/rechazo (V4–V6), OC completa (V7–V10), historial, integración con recepciones de Logística |
 | 4 | 09/12 | OC imprimible, panel, ≥ 100 OC, vistas analíticas + usuario de solo lectura, Power BI, pruebas de integración documentadas |
 
 ## 9. Cambios pendientes en el informe (anteproyecto → Sprint 2/3)

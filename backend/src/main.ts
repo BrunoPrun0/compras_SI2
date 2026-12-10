@@ -46,8 +46,10 @@ async function bootstrap() {
     )
     .setVersion('sprint-2')
     .addApiKey({ type: 'apiKey', in: 'header', name: 'X-Empleado-Id' }, 'empleado')
+    .addBearerAuth({ type: 'http', scheme: 'bearer' }, 'token')
     .addApiKey({ type: 'apiKey', in: 'header', name: 'X-Api-Key' }, 'api-key')
     .addSecurityRequirements('empleado')
+    .addSecurityRequirements('token')
     .build();
   SwaggerModule.setup('api/docs', app, SwaggerModule.createDocument(app, doc), {
     swaggerOptions: { persistAuthorization: true },

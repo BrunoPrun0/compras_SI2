@@ -22,12 +22,24 @@ export function aErrorApi(e: unknown): ErrorApi {
   return new ErrorApi(0, 'ERROR_CLIENTE', e instanceof Error ? e.message : String(e));
 }
 
-// Sprint 2 (AUTH_MODE=dev): el usuario actual viaja en el header X-Empleado-Id.
-// En Sprint 3 aquí se cambiará por Authorization: Bearer <jwt>.
+// Identidad del usuario en cada petición, según AUTH_MODE del backend (GET /auth/config):
+// - dev: el empleado elegido en el selector viaja en el header X-Empleado-Id.
+// - jwt: el token de POST /auth/login viaja en Authorization: Bearer.
 let idEmpleadoActual: number | null = null;
+let tokenActual: string | null = null;
+let alExpirarSesion: (() => void) | null = null;
 
 export function fijarEmpleadoActual(id: number | null): void {
   idEmpleadoActual = id;
+}
+
+export function fijarToken(token: string | null): void {
+  tokenActual = token;
+}
+
+/** Se llama cuando la API responde 401 a una petición con token (expirado o revocado). */
+export function alExpirar(callback: (() => void) | null): void {
+  alExpirarSesion = callback;
 }
 
 type ValorQuery = string | number | boolean | null | undefined;
@@ -50,7 +62,8 @@ export async function pedir<T>(
 
   const headers: Record<string, string> = {};
   if (cuerpo !== undefined) headers['Content-Type'] = 'application/json';
-  if (idEmpleadoActual !== null) headers['X-Empleado-Id'] = String(idEmpleadoActual);
+  if (tokenActual !== null) headers['Authorization'] = `Bearer ${tokenActual}`;
+  else if (idEmpleadoActual !== null) headers['X-Empleado-Id'] = String(idEmpleadoActual);
 
   let respuesta: Response;
   try {
@@ -76,6 +89,7 @@ export async function pedir<T>(
   }
 
   if (!respuesta.ok) {
+    if (respuesta.status === 401 && tokenActual !== null) alExpirarSesion?.();
     const e = (datos ?? {}) as {
       code?: string;
       message?: string;

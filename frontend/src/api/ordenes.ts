@@ -5,6 +5,7 @@ import type {
   EstadoOc,
   LineaDisponible,
   OrdenDetalle,
+  OrdenDocumento,
   OrdenEntrada,
   OrdenResumen,
   Paginado,
@@ -28,6 +29,9 @@ const real = {
     pedir<Paginado<OrdenResumen>>('/ordenes', { query: { ...f } }),
 
   obtenerOrden: (id: number) => pedir<OrdenDetalle>(`/ordenes/${id}`),
+
+  /** Documento imprimible de la OC (HU4.2): detalle + datos completos del proveedor. */
+  obtenerDocumentoOrden: (id: number) => pedir<OrdenDocumento>(`/ordenes/${id}/documento`),
 
   /** Con `idOc` (OC en edición) también vienen sus propias líneas, con la cantidad solicitada. */
   listarLineasDisponibles: (idOc?: number) =>
@@ -60,6 +64,7 @@ const fuente: typeof real = ordenesSimuladas ? mock : real;
 export const {
   listarOrdenes,
   obtenerOrden,
+  obtenerDocumentoOrden,
   listarLineasDisponibles,
   crearOrden,
   actualizarOrden,

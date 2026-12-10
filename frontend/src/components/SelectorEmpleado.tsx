@@ -1,4 +1,4 @@
-import { User } from 'lucide-react';
+import { LogOut, User } from 'lucide-react';
 import { listarEmpleados } from '../api/compras';
 import { useSesion } from '../context/SesionContext';
 import { usePeticion } from '../hooks/usePeticion';
@@ -17,7 +17,39 @@ const ETIQUETA_ROL: Record<Rol, string> = {
  * el header X-Empleado-Id y calcula sus roles a partir de sus roles de RRHH (todos son
  * SOLICITANTE). Los roles que se muestran vienen de GET /auth/me.
  */
-export function SelectorEmpleado() {
+function EtiquetaRoles({ roles }: { roles: Rol[] }) {
+  if (roles.length === 0) return null;
+  return <span className="user-role-tag">{roles.map((r) => ETIQUETA_ROL[r]).join(' · ')}</span>;
+}
+
+/** Usuario actual en la barra superior: selector en AUTH_MODE=dev, nombre y salir en jwt. */
+export function UsuarioActualBadge() {
+  const { modo } = useSesion();
+  return modo === 'jwt' ? <UsuarioConSesion /> : <SelectorEmpleado />;
+}
+
+/** AUTH_MODE=jwt: nombre y roles del usuario que inició sesión, con botón para salir. */
+function UsuarioConSesion() {
+  const { empleado, roles, cerrarSesion } = useSesion();
+  return (
+    <div className="user-session-badge">
+      <User size={15} />
+      <span>{empleado?.nombre}</span>
+      <EtiquetaRoles roles={roles} />
+      <button
+        type="button"
+        className="btn-cerrar-sesion"
+        onClick={cerrarSesion}
+        title="Cerrar sesión"
+        aria-label="Cerrar sesión"
+      >
+        <LogOut size={15} />
+      </button>
+    </div>
+  );
+}
+
+function SelectorEmpleado() {
   const { empleado, roles, seleccionar } = useSesion();
   const { datos: empleados, error } = usePeticion(() => listarEmpleados(), []);
 
@@ -47,9 +79,7 @@ export function SelectorEmpleado() {
           </option>
         ))}
       </select>
-      {roles.length > 0 && (
-        <span className="user-role-tag">{roles.map((r) => ETIQUETA_ROL[r]).join(' · ')}</span>
-      )}
+      <EtiquetaRoles roles={roles} />
     </label>
   );
 }

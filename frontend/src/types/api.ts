@@ -20,6 +20,9 @@ export interface UsuarioActual extends EmpleadoRef {
   roles: Rol[];
 }
 
+/** AUTH_MODE del backend: dev = selector sin contraseña; jwt = login con usuario de RRHH. */
+export type ModoAuth = 'dev' | 'jwt';
+
 export interface Producto {
   idProducto: number;
   sku: string;
@@ -113,6 +116,11 @@ export interface OrdenDetalle extends OrdenResumen {
   fechaRecepcionReal: Fecha | null;
   motivoCancelacion: string | null;
   historial: HistorialItem[];
+}
+
+/** GET /ordenes/:id/documento: la OC con los datos completos del proveedor, para imprimir. */
+export interface OrdenDocumento extends Omit<OrdenDetalle, 'proveedor'> {
+  proveedor: Proveedor;
 }
 
 /** Línea de SC APROBADA que todavía no está en una OC activa (para armar una OC). */
