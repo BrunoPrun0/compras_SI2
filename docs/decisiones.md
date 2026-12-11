@@ -148,14 +148,14 @@ Precisiones de implementación (Sprint 2):
 
 ## 4. Roles y permisos
 
-Los roles vienen de RRHH (`rrhh.rol`, asignados en `rrhh.empleado_rol`). El mapa rol de RRHH → rol interno es una **constante en el código** (`ROLES_DESDE_RRHH` en `backend/src/auth/roles.ts`), no configuración: es una regla de negocio, versionada y con tests. Todo empleado activo es además `SOLICITANTE`.
+Los roles vienen de RRHH (`rrhh.rol`, asignados en `rrhh.empleado_rol`). El mapa rol de RRHH → rol interno es una **constante en el código** (`ROLES_DESDE_RRHH` en `backend/src/auth/roles.ts`), no configuración: es una regla de negocio, versionada y con tests. Todo empleado activo es además `SOLICITANTE`, y quien tiene `ADMIN` recibe también todos los demás roles internos.
 
 | Rol de RRHH | Roles internos |
 |---|---|
 | `JEFE_COMPRAS` | `GESTOR_SC`, `COMPRADOR` |
 | `ANALISTA_COMPRAS` | `COMPRADOR` |
 | `ASISTENTE_COMPRAS` | (solo `SOLICITANTE`) |
-| `Administrador` | `ADMIN` |
+| `Administrador` | `ADMIN` (y con él todos los demás) |
 | `JEFE_BODEGA`, `OPERADOR_BODEGA` | `INVENTARIO` |
 
 **Solo para pruebas**, mientras RRHH no asigne los roles: `RRHH_ROLES_PRUEBA` en `backend/.env` suma roles de RRHH a empleados concretos (`306:JEFE_COMPRAS,310:Administrador+ANALISTA_COMPRAS`). Pasa por el mismo mapa. Al arrancar, el log avisa que está activo.
@@ -166,7 +166,7 @@ Los roles vienen de RRHH (`rrhh.rol`, asignados en `rrhh.empleado_rol`). El mapa
 | `GESTOR_SC` | Ver todas las SC; aprobar/rechazar (no las propias) |
 | `COMPRADOR` | CRUD proveedores; ver SC; crear, emitir, cancelar y resolver OC |
 | `INVENTARIO` | Ver el listado y el detalle de las OC (filtrable por EMITIDA) |
-| `ADMIN` | Todo lo anterior + historial de auditoría + forzar sincronización de recepciones |
+| `ADMIN` | Todo lo anterior (tiene todos los roles) + historial de auditoría + forzar sincronización de recepciones. Las reglas de negocio se le aplican igual: no aprueba ni rechaza sus propias SC (V5) |
 
 El analista de Power BI no usa la aplicación: se conecta a las vistas de solo lectura (RT3).
 

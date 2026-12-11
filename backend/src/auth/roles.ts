@@ -6,7 +6,8 @@ export type Rol = (typeof ROLES)[number];
 /**
  * Rol de RRHH (`rrhh.rol.nombre`) → roles internos de Compras (docs/decisiones.md §4).
  * Es una regla de negocio: vive en el código, no en el .env. Todo empleado activo es además
- * SOLICITANTE. Un rol de RRHH que no está aquí no da permisos en Compras.
+ * SOLICITANTE, y quien tiene ADMIN tiene además todos los demás roles (ver rolesInternos).
+ * Un rol de RRHH que no está aquí no da permisos en Compras.
  * Al arrancar se avisa en el log si algún nombre no existe en `rrhh.rol` (ver VerificacionEmpleados).
  */
 export const ROLES_DESDE_RRHH: Readonly<Record<string, readonly Rol[]>> = {
@@ -18,12 +19,17 @@ export const ROLES_DESDE_RRHH: Readonly<Record<string, readonly Rol[]>> = {
   OPERADOR_BODEGA: ['INVENTARIO'],
 };
 
-/** Roles internos de un empleado activo a partir de sus roles de RRHH (sin repetir, en el orden de ROLES). */
+/**
+ * Roles internos de un empleado activo a partir de sus roles de RRHH (sin repetir, en el orden de
+ * ROLES). ADMIN implica todos los roles: puede hacer todo lo que hace cualquier otro rol. Las
+ * reglas de negocio se le siguen aplicando (p. ej. V5: no aprueba ni rechaza sus propias SC).
+ */
 export function rolesInternos(rolesRrhh: readonly string[]): Rol[] {
   const roles = new Set<Rol>(['SOLICITANTE']);
   for (const nombre of rolesRrhh) {
     for (const rol of ROLES_DESDE_RRHH[nombre] ?? []) roles.add(rol);
   }
+  if (roles.has('ADMIN')) return [...ROLES];
   return ROLES.filter((r) => roles.has(r));
 }
 

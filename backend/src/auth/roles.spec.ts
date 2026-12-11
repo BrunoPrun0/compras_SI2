@@ -9,7 +9,7 @@ describe('rolesInternos (mapa RRHH → Compras)', () => {
     [['JEFE_COMPRAS'], ['SOLICITANTE', 'GESTOR_SC', 'COMPRADOR']],
     [['ANALISTA_COMPRAS'], ['SOLICITANTE', 'COMPRADOR']],
     [['ASISTENTE_COMPRAS'], ['SOLICITANTE']],
-    [['Administrador'], ['SOLICITANTE', 'ADMIN']],
+    [['Administrador'], ['SOLICITANTE', 'GESTOR_SC', 'COMPRADOR', 'INVENTARIO', 'ADMIN']],
     [['JEFE_BODEGA'], ['SOLICITANTE', 'INVENTARIO']],
     [['OPERADOR_BODEGA'], ['SOLICITANTE', 'INVENTARIO']],
   ])('%p → %p', (rrhh, esperado) => {
@@ -21,12 +21,16 @@ describe('rolesInternos (mapa RRHH → Compras)', () => {
   });
 
   it('combina varios roles sin repetir y en el orden de ROLES', () => {
-    expect(rolesInternos(['Administrador', 'ANALISTA_COMPRAS', 'JEFE_COMPRAS'])).toEqual([
+    expect(rolesInternos(['JEFE_BODEGA', 'ANALISTA_COMPRAS', 'JEFE_COMPRAS'])).toEqual([
       'SOLICITANTE',
       'GESTOR_SC',
       'COMPRADOR',
-      'ADMIN',
+      'INVENTARIO',
     ]);
+  });
+
+  it('ADMIN tiene todos los roles internos', () => {
+    expect(rolesInternos(['Administrador', 'OPERADOR_BODEGA'])).toEqual([...ROLES]);
   });
 
   it('el mapa solo usa roles internos existentes', () => {
