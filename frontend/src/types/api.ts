@@ -177,6 +177,20 @@ export interface BodegaBajoMinimo {
   esQuiebre: boolean;
 }
 
+/** Resultado de POST /integracion/recepciones/sincronizar (solo ADMIN). */
+export interface ResumenSincronizacion {
+  /** OC EMITIDA / CON_PROBLEMAS con al menos una recepción en Logística */
+  revisadas: number;
+  cambios: {
+    idOc: number;
+    folio: string | null;
+    estadoAnterior: EstadoOc;
+    estadoNuevo: EstadoOc;
+  }[];
+  /** idOc null: el error no es de una OC (p. ej. faltan las vistas) */
+  errores: { idOc: number | null; mensaje: string }[];
+}
+
 export interface AlertaStock {
   producto: Producto;
   deficitTotal: number;

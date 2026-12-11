@@ -1,10 +1,13 @@
-import { Plus, Search } from 'lucide-react';
+import { Plus, RefreshCw, Search } from 'lucide-react';
 import { useState } from 'react';
+import { aErrorApi } from '../../api/cliente';
+import { sincronizarRecepciones } from '../../api/compras';
 import { listarOrdenes, ordenesSimuladas } from '../../api/ordenes';
 import { PageHeader } from '../../components/PageHeader';
 import { Alerta, AlertaError, EstadoBadge, FilaMensaje, Paginacion } from '../../components/ui';
+import { useSesion } from '../../context/SesionContext';
 import { useDebounce, usePeticion } from '../../hooks/usePeticion';
-import type { EstadoOc, OrdenDetalle, OrdenResumen } from '../../types/api';
+import type { EstadoOc, OrdenDetalle, OrdenResumen, ResumenSincronizacion } from '../../types/api';
 import { clp, fecha, hoy } from '../../utils/formato';
 import { DetalleOrden } from './DetalleOrden';
 import { FormularioOrden } from './FormularioOrden';
@@ -17,6 +20,25 @@ const ESTADOS: { valor: EstadoOc; etiqueta: string }[] = [
   { valor: 'COMPLETADA', etiqueta: 'Completada' },
   { valor: 'CANCELADA', etiqueta: 'Cancelada' },
 ];
+const ETIQUETA_ESTADO = Object.fromEntries(ESTADOS.map((e) => [e.valor, e.etiqueta])) as Record<
+  EstadoOc,
+  string
+>;
+
+/** Texto para el usuario con el resultado de la sincronización con Logística. */
+function textoSincronizacion(r: ResumenSincronizacion): string {
+  if (r.revisadas === 0)
+    return 'Sincronizado: ninguna orden emitida o con problemas tiene recepciones de Logística.';
+  const revisadas = `${r.revisadas} orden(es) con recepciones revisada(s)`;
+  if (r.cambios.length === 0) return `Sincronizado: ${revisadas}, sin cambios de estado.`;
+  const cambios = r.cambios
+    .map(
+      (c) =>
+        `${c.folio ?? `OC ${c.idOc}`}: ${ETIQUETA_ESTADO[c.estadoAnterior]} → ${ETIQUETA_ESTADO[c.estadoNuevo]}`,
+    )
+    .join('; ');
+  return `Sincronizado: ${revisadas}. ${cambios}.`;
+}
 
 /** Emitida y con la fecha comprometida ya pasada. */
 const atrasada = (oc: OrdenResumen) =>
@@ -37,6 +59,30 @@ export function OrdenesPage() {
   const [formulario, setFormulario] = useState<OrdenDetalle | null | undefined>(undefined);
   const [detalle, setDetalle] = useState<number | null>(null);
   const [mensaje, setMensaje] = useState<string | null>(null);
+
+  // Sincronizar con Logística: solo ADMIN (el backend corre lo mismo cada RECEPCIONES_SYNC_MINUTOS)
+  const { tieneRol } = useSesion();
+  const esAdmin = tieneRol('ADMIN');
+  const [sincronizando, setSincronizando] = useState(false);
+  const [errorSync, setErrorSync] = useState<string | null>(null);
+  const [erroresOc, setErroresOc] = useState<string[]>([]);
+
+  const sincronizar = async () => {
+    setMensaje(null);
+    setErrorSync(null);
+    setErroresOc([]);
+    setSincronizando(true);
+    try {
+      const r = await sincronizarRecepciones();
+      setMensaje(textoSincronizacion(r));
+      setErroresOc(r.errores.map((e) => (e.idOc ? `OC ${e.idOc}: ${e.mensaje}` : e.mensaje)));
+      recargar();
+    } catch (e) {
+      setErrorSync(aErrorApi(e).message);
+    } finally {
+      setSincronizando(false);
+    }
+  };
 
   return (
     <div className="content-container">
@@ -82,9 +128,20 @@ export function OrdenesPage() {
               </option>
             ))}
           </select>
+          {esAdmin && !ordenesSimuladas && (
+            <button
+              type="button"
+              className="btn btn-secundario toolbar-derecha"
+              onClick={sincronizar}
+              disabled={sincronizando}
+              title="Revisar ahora las recepciones registradas por Logística"
+            >
+              <RefreshCw size={16} /> {sincronizando ? 'Sincronizando…' : 'Sincronizar recepciones'}
+            </button>
+          )}
           <button
             type="button"
-            className="btn btn-primario toolbar-derecha"
+            className={`btn btn-primario${esAdmin && !ordenesSimuladas ? '' : ' toolbar-derecha'}`}
             onClick={() => setFormulario(null)}
           >
             <Plus size={16} /> Nueva orden
@@ -92,6 +149,12 @@ export function OrdenesPage() {
         </div>
 
         {mensaje && <Alerta tipo="exito">{mensaje}</Alerta>}
+        {errorSync && <Alerta>{errorSync}</Alerta>}
+        {erroresOc.length > 0 && (
+          <Alerta tipo="aviso">
+            Algunas órdenes no se pudieron evaluar: {erroresOc.join(' · ')}
+          </Alerta>
+        )}
         <AlertaError error={error} />
 
         <div className="tabla-contenedor">

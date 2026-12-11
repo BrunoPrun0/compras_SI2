@@ -10,6 +10,7 @@ import type {
   Producto,
   Proveedor,
   ProveedorEntrada,
+  ResumenSincronizacion,
   SolicitudDetalle,
   SolicitudEntrada,
   SolicitudResumen,
@@ -34,6 +35,13 @@ export const listarProductos = (f: Pagina & { q?: string; soloActivos?: boolean 
   pedir<Paginado<Producto>>('/catalogo/productos', { query: { ...f } });
 
 export const listarAlertasStock = () => pedir<AlertaStock[]>('/integracion/stock-bajo-minimo');
+
+/** Reevalúa ahora las OC EMITIDA / CON_PROBLEMAS contra las recepciones de Logística (solo ADMIN). */
+export const sincronizarRecepciones = () =>
+  pedir<ResumenSincronizacion>('/integracion/recepciones/sincronizar', {
+    metodo: 'POST',
+    cuerpo: {},
+  });
 
 // ---------- Proveedores ----------
 
